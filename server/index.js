@@ -12,6 +12,7 @@ import brokerRoutes from './routes/broker.js';
 import brokerConnectionsRoutes from './routes/broker-connections.js';
 import brokerDiscoverRoutes from './routes/broker-discover.js';
 import reportsRoutes from './routes/reports.js';
+import marketPrivateRoutes from './routes/market-private.js';
 import { startMarketSeries } from './lib/market-series.js';
 
 // 빗썸 allowlist 가 IPv4 만 받으므로 아웃바운드 DNS 를 IPv4 우선으로.
@@ -44,6 +45,8 @@ app.use('/js', express.static(path.join(ROOT, 'js')));
 // 국면 탭 시장 지표 시계열은 data/(gitignore)에 하루 한 번 쌓고 /reports/market-series.json 으로 내보낸다.
 const HARNESS = path.resolve(ROOT, '..', 'stock-report-harness');
 const MARKET_SERIES = path.join(ROOT, 'data', 'market-series.json');
+// 약관이 게시를 막는 원천(회사채·D램 현물)은 따로 쌓고 /api/market-private 로 로그인한 사람에게만 낸다.
+const MARKET_PRIVATE = path.join(ROOT, 'data', 'market-private.json');
 app.use('/reports', reportsRoutes(path.join(HARNESS, 'output'), MARKET_SERIES));
 
 // 클라이언트는 Content-Type 없이 fetch 한다(브라우저가 text/plain 을 붙임). express.json() 은 그 요청을
@@ -51,6 +54,7 @@ app.use('/reports', reportsRoutes(path.join(HARNESS, 'output'), MARKET_SERIES));
 app.use('/api', express.text({ type: () => true, limit: '5mb' }));
 app.use('/api/portfolio', portfolioRoutes(db));
 app.use('/api/whoami', whoamiRoutes());
+app.use('/api/market-private', marketPrivateRoutes(MARKET_PRIVATE));
 app.use('/api/proxy', proxyRoutes());
 // /api/broker 마운트는 세그먼트 경계로 매칭되므로 /api/broker-connections 와 충돌하지 않는다.
 app.use('/api/broker-connections', brokerConnectionsRoutes(db));
@@ -84,7 +88,11 @@ const server = app.listen(PORT, '127.0.0.1', () => {
     console.log(
       `DEV_EMAIL=${process.env.DEV_EMAIL} — Access 검증 우회 중 (운영에서는 절대 금지)`,
     );
-  startMarketSeries({ file: MARKET_SERIES, harnessDir: HARNESS });
+  startMarketSeries({
+    file: MARKET_SERIES,
+    privateFile: MARKET_PRIVATE,
+    harnessDir: HARNESS,
+  });
 });
 
 // pm2 재시작·Ctrl+C 시 연결을 닫아 WAL 을 정리한다. Windows 는 SIGINT 만 실제로 전달된다.
