@@ -181,17 +181,23 @@ export async function refreshPrivate({
 }
 
 // UTC 날짜가 바뀌면 새로 받는다. 실패한 원천이 있으면 한 시간 뒤 다시 받는다.
-export function needsRefresh(cur, now = new Date()) {
+// 키를 새로 넣었는데 그 원천의 시계열이 아직 없으면 날짜를 기다리지 않고 받는다(점검이 한 시간마다라 키가 틀려도 한 시간에 한 번이다).
+export function needsRefresh(cur, now = new Date(), env = process.env) {
   if (!cur || !Array.isArray(cur.daily) || !cur.daily.length) return true;
   const today = now.toISOString().slice(0, 10);
   if (cur.daily[cur.daily.length - 1].date !== today) return true;
+  if (env.ECOS_API_KEY && !(cur.series || {}).dram_export_index) return true;
   const age = now.getTime() - Date.parse(cur.updated_at || 0);
   return Boolean(cur.errors && cur.errors.length) && age > HOUR_MS;
 }
 
 // 비공개 묶음은 쌓는 일별 칸이 없어 받은 날(fetched_on)로 판단한다. 규칙은 needsRefresh 와 같다.
-export function needsPrivateRefresh(cur, now = new Date()) {
+export function needsPrivateRefresh(cur, now = new Date(), env = process.env) {
   if (!cur || cur.fetched_on !== now.toISOString().slice(0, 10)) return true;
+  const hasBonds = Object.keys(cur.series || {}).some((k) =>
+    k.startsWith('bond:'),
+  );
+  if (env.BONDTERMINAL_API_KEY && !hasBonds) return true;
   const age = now.getTime() - Date.parse(cur.updated_at || 0);
   return Boolean(cur.errors && cur.errors.length) && age > HOUR_MS;
 }
