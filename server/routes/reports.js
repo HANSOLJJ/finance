@@ -87,13 +87,22 @@ a span{font-size:13px;color:var(--sub)}
 <body><main><h1>채점표 리포트</h1><ul>${items}</ul></main></body></html>`;
 }
 
-export default function reportsRoutes(dir) {
+export default function reportsRoutes(dir, seriesFile) {
   const r = Router();
 
   // /reports 는 Access 를 Bypass 하는 공개 경로다 — 주소를 아는 사람만 보도록 검색 수집을 막는다.
   r.use((req, res, next) => {
     res.set('X-Robots-Tag', 'noindex, nofollow');
     next();
+  });
+
+  // 리포트 국면 탭의 "추이 받기" 버튼이 읽는 시장 지표 시계열(lib/market-series.js 가 하루 한 번 쓴다).
+  // 공개 리포트가 로그인 없이 읽어야 하므로 /api 가 아니라 이 공개 경로에 둔다.
+  r.get('/market-series.json', (req, res, next) => {
+    if (!seriesFile || !fs.existsSync(seriesFile)) return next();
+    res.sendFile(seriesFile, {
+      headers: { ...NO_CACHE, 'Content-Type': 'application/json' },
+    });
   });
 
   r.get('/', (req, res) => {
