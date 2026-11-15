@@ -81,7 +81,8 @@ export async function refresh({
   const { tryGet, tryJson } = fetchers(get, errors);
 
   const fred = {};
-  for (const [, series] of calc.FRED_SERIES)
+  // FRED_FETCH 는 표 지표와 "금리 한눈에" 차트의 회사채 금리 계열을 합친 목록이다(없는 옛 계산 파일이면 표 지표만).
+  for (const series of calc.FRED_FETCH || calc.FRED_SERIES.map((p) => p[1]))
     fred[series] = await tryGet(
       `FRED ${series}`,
       calc.fredCsvUrl(series, calc.FRED_START, today),
@@ -187,6 +188,8 @@ export function needsRefresh(cur, now = new Date(), env = process.env) {
   const today = now.toISOString().slice(0, 10);
   if (cur.daily[cur.daily.length - 1].date !== today) return true;
   if (env.ECOS_API_KEY && !(cur.series || {}).dram_export_index) return true;
+  // 계산 파일에 새 차트(금리 한눈에)가 생겼는데 아직 받지 않았으면 날짜를 기다리지 않는다.
+  if (!(cur.series || {}).yields) return true;
   const age = now.getTime() - Date.parse(cur.updated_at || 0);
   return Boolean(cur.errors && cur.errors.length) && age > HOUR_MS;
 }
