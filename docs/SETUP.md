@@ -173,6 +173,33 @@ pm2 가 **사용자 LaunchAgent**(pm2.hansol.plist)로 뜨고 터널(finance-tun
 
 **finance-tunnel 도 repo 의 `ecosystem.config.cjs` 에 정의돼 있다**(2026-09-29 LaunchAgent 에서 이관). 맥미니를 새로 세팅하거나 pm2 목록에서 앱이 사라졌을 때는 `pm2 start ecosystem.config.cjs` → `pm2 save` 만 하면 서버와 터널이 함께 등록된다. cloudflared 바이너리 경로(`/opt/homebrew/bin/cloudflared`)와 `~/.cloudflared/config.yml` 은 Mac mini 에만 있으므로 이 앱은 운영 기기 전용이다.
 
+**월간 자동 재부팅** — 매달 1일 04:00 에 시스템 LaunchDaemon `com.hansol.monthly-reboot` 이 `/sbin/shutdown -r now` 를 실행한다(2026-12-14 등록). macOS 에는 약 49.7일 연속 가동하면 끝난 TCP 연결(TIME_WAIT)이 정리되지 않는 버그가 있다. 쌓인 연결이 임시 포트를 다 쓰면 서버와 터널이 `online` 인데도 사이트가 **Bad Gateway** 가 된다(2026-12-14 실제 장애, 가동 75일째). 이때는 `pm2 restart` 로 풀리지 않고 재부팅해야 한다.
+
+- 장애 판별: `uptime` 이 50일을 넘고, `netstat -anp tcp | grep -c TIME_WAIT` 가 1만 개 이상이며 30초 넘게 지나도 줄지 않으면 이 문제다. 터널 로그에는 `can't assign requested address` 가 찍힌다.
+- 등록 확인: `launchctl print system/com.hansol.monthly-reboot` (`runs` 는 부팅 이후 실행 횟수라 평소 0). 해제는 `sudo launchctl bootout system/com.hansol.monthly-reboot` 후 plist 삭제.
+- 새로 세팅할 때: 아래 내용을 `/Library/LaunchDaemons/com.hansol.monthly-reboot.plist` 로 저장하고(소유자 `root:wheel`, 권한 644) `sudo launchctl bootstrap system <경로>`. 사용자 LaunchAgent 에서 `osascript` 로 재시동하는 방식은 macOS 자동화 권한에 막혀 실행되지 않는다(실측).
+- pm2 앱을 켜거나 끈 상태를 재부팅 뒤에도 유지하려면 `pm2 save` 를 해 둔다. 안 하면 마지막으로 저장한 상태로 돌아간다.
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>com.hansol.monthly-reboot</string>
+  <key>ProgramArguments</key>
+  <array><string>/sbin/shutdown</string><string>-r</string><string>now</string></array>
+  <key>StartCalendarInterval</key>
+  <dict>
+    <key>Day</key><integer>1</integer>
+    <key>Hour</key><integer>4</integer>
+    <key>Minute</key><integer>0</integer>
+  </dict>
+  <key>StandardOutPath</key><string>/var/log/monthly-reboot.log</string>
+  <key>StandardErrorPath</key><string>/var/log/monthly-reboot.log</string>
+</dict>
+</plist>
+```
+
 **DB 보기** — `sqlite3 ~/projects/finance/data/finance.db` 로 들어가면 프롬프트가 뜬다(`.quit` 로 나감). 자주 쓰는 질의는 아래. 실행 중인 서버와 동시에 읽어도 안전하다(WAL).
 
 ```sql
