@@ -32,6 +32,17 @@ const FETCH_TIMEOUT_MS = 8000;
 
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// 응답 본문을 JSON 으로 읽는다. 점검·과부하 때 증권사가 HTML 을 돌려주면 파서 오류("Unexpected token '<'")가
+// 아래 TOKEN_ERROR_RE 에 걸려 엉뚱한 토큰 재발급으로 이어지므로, HTTP 상태를 담은 오류로 바꿔 던진다.
+async function readJson(res) {
+  const text = await res.text();
+  try {
+    return JSON.parse(text);
+  } catch (err) {
+    throw new Error(`HTTP ${res.status} (JSON 이 아닌 응답)`, { cause: err });
+  }
+}
+
 // 접근 토큰 캐시 — 연결(connId)마다 앱키가 다르므로 캐시 키도 연결 단위로 나눈다.
 // KIS 는 토큰 발급이 1분 1회 제한이라 캐시가 사실상 필수. 만료(23시간)는 db.getToken 이 읽을 때 검사한다.
 // 반환의 fresh 는 "이 호출에서 방금 발급했다"는 표시 — withToken 이 재발급 여부를 정할 때 쓴다.
@@ -92,7 +103,7 @@ async function kisIssueToken(creds) {
     }),
     signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
   });
-  const body = await res.json();
+  const body = await readJson(res);
   if (!body.access_token)
     throw new Error(
       `토큰 발급 실패: ${body.error_description || body.error_code || res.status}`,
@@ -129,7 +140,7 @@ async function kisBalance(creds, token, prdtCd) {
       signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
     },
   );
-  const body = await res.json();
+  const body = await readJson(res);
   if (body.rt_cd !== '0')
     throw new Error((body.msg1 || `rt_cd=${body.rt_cd}`).trim());
   return normalizeKis(body.output1, body.output2);
@@ -151,7 +162,7 @@ async function kwIssueToken(creds) {
     }),
     signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
   });
-  const body = await res.json();
+  const body = await readJson(res);
   if (body.return_code !== 0 || !body.token)
     throw new Error(`토큰 발급 실패: ${body.return_msg || res.status}`);
   return body.token;
@@ -171,7 +182,7 @@ async function kwCall(token, url, apiId, body) {
     body: JSON.stringify(body),
     signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
   });
-  const out = await res.json();
+  const out = await readJson(res);
   if (out.return_code !== 0)
     throw new Error(`${apiId}: ${out.return_msg || res.status}`);
   return out;
@@ -298,11 +309,13 @@ export const PROVIDERS = {
         headers: { Authorization: `Bearer ${await bithumbJwt(ctx.creds)}` },
         signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
       });
-      const body = await res.json();
-      if (!Array.isArray(body))
-        throw new Error(
-          (body && body.error && body.error.message) || `HTTP ${res.status}`,
-        );
+      const body = await readJson(res);
+      if (!Array.isArray(body)) {
+        // error.name 이 원인 코드(invalid_access_key·out_of_scope 등)라 메시지와 함께 보여준다.
+        const e = body?.error || {};
+        const detail = [e.name, e.message].filter(Boolean).join(': ');
+        throw new Error(`HTTP ${res.status}${detail ? ` ${detail}` : ''}`);
+      }
       return normalizeBithumb(body);
     },
   },

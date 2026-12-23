@@ -3,7 +3,7 @@
 // 그대로 전달된다. 위조를 막기 위해 팀 공개키(RS256)로 서명을 검증한 뒤 email 클레임을 쓴다.
 // 검증 항목 — 서명, 발급자(iss), 대상 앱(aud), 유효기간(exp/nbf), email 존재.
 // 공개키는 팀 도메인의 /cdn-cgi/access/certs 에서 받아 1시간 캐시하고,
-// kid 미일치 시(키 회전) 1회 강제 재조회한다.
+// kid 미일치 시(키 회전) 1회 강제 재조회한다. 재조회가 실패하면 갖고 있던 키를 계속 쓴다.
 
 // Zero Trust 팀 도메인과 이 앱의 audience 태그 — 둘 다 비밀 아님 (로그인 리다이렉트
 // URL에 그대로 노출되는 값). 앱을 다시 만들면 aud 가 바뀌므로 여기도 갱신할 것.
@@ -30,19 +30,28 @@ function decodePart(s) {
 
 // 팀 도메인에서 서명 검증용 공개키(JWK) 목록을 받아온다. 실패 시 null.
 async function fetchKeys() {
-  const res = await fetch(`${TEAM_DOMAIN}/cdn-cgi/access/certs`);
-  if (!res.ok) return null;
-  const data = await res.json();
-  return data.keys || null;
+  try {
+    const res = await fetch(`${TEAM_DOMAIN}/cdn-cgi/access/certs`, {
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    return data.keys || null;
+  } catch (err) {
+    console.error('Access 공개키 조회 실패:', err.message);
+    return null;
+  }
 }
 
 // 캐시 우선으로 공개키 목록을 돌려준다. force=true 면 캐시를 무시하고 재조회.
+// 재조회 실패 시 기존 키로 1분을 더 버틴다 — 순간 장애에 로그인이 풀리거나 요청마다 대기하지 않게.
 async function getKeys(force) {
   const now = Date.now();
   if (!force && _certs.keys && now - _certs.at < 3600 * 1000)
     return _certs.keys;
   const keys = await fetchKeys();
   if (keys) _certs = { keys, at: now };
+  else if (!force) _certs.at = now - 3540 * 1000;
   return _certs.keys;
 }
 

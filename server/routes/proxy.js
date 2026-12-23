@@ -54,6 +54,8 @@ export default function proxyRoutes() {
     const init = {
       method: req.method,
       headers: { 'User-Agent': 'Mozilla/5.0' },
+      // 브라우저 쪽 제한(js/fetch.js 20초)보다 짧게 끊어 실패 원인이 서버 로그에 남게 한다.
+      signal: AbortSignal.timeout(15000),
     };
     if (req.method === 'POST') {
       init.body = typeof req.body === 'string' ? req.body : '';
@@ -70,7 +72,7 @@ export default function proxyRoutes() {
       );
     if (!resp.body) return res.end();
     // 바이트를 손대지 않고 흘려보낸다 — resp.text() 는 UTF-8 강제 디코드라 EUC-KR 응답(KRX·네이버)을 깨뜨리고,
-    // 그러면 js/fetch.js 의 _validateJSON 이 실패해 공개 프록시로 조용히 폴백된다.
+    // 그러면 js/fetch.js 의 JSON 파싱이 실패하거나 종목명이 깨진다.
     try {
       await pipeline(Readable.fromWeb(resp.body), res);
     } catch (err) {
