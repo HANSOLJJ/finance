@@ -49,7 +49,7 @@ export function openDb(dbPath, secretKey) {
 
   const stmt = {
     getPortfolio: db.prepare(
-      'SELECT json FROM portfolio WHERE email = ? AND version = ?',
+      'SELECT json, updated_at FROM portfolio WHERE email = ? AND version = ?',
     ),
     putPortfolio: db.prepare(`
       INSERT INTO portfolio (email, version, json, updated_at) VALUES (?, ?, ?, ?)
@@ -96,17 +96,23 @@ export function openDb(dbPath, secretKey) {
   }
 
   return {
-    // version='latest' 가 현재본, 'YYYY-MM-DD'(KST) 가 롤백 스냅샷. 없으면 null.
+    // version='latest' 가 현재본, 'YYYY-MM-DD'(KST) 가 롤백 스냅샷. {json, rev} 를 돌려주고 없으면 null.
     getPortfolio(email, version = 'latest') {
       const row = stmt.getPortfolio.get(email, version);
-      return row ? row.json : null;
+      return row ? { json: row.json, rev: row.updated_at } : null;
     },
     // latest 와 오늘 날짜 행을 한 트랜잭션으로 덮어쓴다 (같은 날 여러 번 저장하면 마지막 것만 남음).
-    putPortfolio(email, json, kstDate) {
-      const now = Date.now();
-      transaction(() => {
-        stmt.putPortfolio.run(email, 'latest', json, now);
-        stmt.putPortfolio.run(email, kstDate, json, now);
+    // baseRev 는 클라이언트가 마지막으로 읽거나 저장한 리비전(updated_at) — 현재본과 다르면 그 사이 다른
+    // 기기가 저장했다는 뜻이라 쓰지 않고 null 을 돌려준다. 첫 저장은 0, '*' 는 검사 없이 덮어쓰기.
+    putPortfolio(email, json, kstDate, baseRev) {
+      return transaction(() => {
+        const current = stmt.getPortfolio.get(email, 'latest')?.updated_at ?? 0;
+        if (baseRev !== '*' && baseRev !== current) return null;
+        // 같은 밀리초에 두 번 저장해도 리비전이 반드시 커지게 한다.
+        const rev = Math.max(Date.now(), current + 1);
+        stmt.putPortfolio.run(email, 'latest', json, rev);
+        stmt.putPortfolio.run(email, kstDate, json, rev);
+        return rev;
       });
     },
 

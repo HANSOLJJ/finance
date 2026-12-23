@@ -236,16 +236,20 @@ function applyHistoricalAsset(data) {
 // 서버(KV)에 실제로 저장돼 있는 진본 JSON을 portfolio_날짜.json 파일로 다운로드한다(백업).
 // 자동 저장 체제에선 서버가 유일한 진실이므로 백업도 서버 응답을 그대로 받는 것이 정확하다.
 // 서버 실패 시에는 현재 화면의 state 직렬화로 폴백해, 동기화 장애 중에도 백업은 가능하다.
+// 저장이 충돌로 잠긴 동안에는 서버에 없는 이 화면의 수정분을 건지는 용도이므로 화면 내용을 받는다.
 // 성공 시 state.lastBackupAt을 기록·저장해 설정 탭의 마지막 백업 표시(14일 경고)를 갱신한다.
 async function exportJSON() {
   try {
     // 서버 진본 우선 조회 — 실패(오프라인·미배포 환경 등)는 조용히 폴백으로 넘어간다.
     let json = null;
-    try {
-      const res = await fetch('/api/portfolio', { cache: 'no-store' });
-      if (res.ok) json = await res.text();
-    } catch {
-      // 서버 조회 실패(오프라인 등)는 아래에서 현재 state 로 폴백한다
+    await flushServerSave(); // 방금 수정한 내용까지 서버본에 들어가게 밀린 저장부터 끝낸다
+    if (_syncState !== 'conflict' && !hasUnsavedData()) {
+      try {
+        const res = await fetch('/api/portfolio', { cache: 'no-store' });
+        if (res.ok) json = await res.text();
+      } catch {
+        // 서버 조회 실패(오프라인 등)는 아래에서 현재 state 로 폴백한다
+      }
     }
     const fromServer = json !== null;
     if (!fromServer) json = JSON.stringify(state, null, 2);
@@ -275,7 +279,7 @@ async function exportJSON() {
     renderSettings();
 
     toast(
-      `💾 ${filename} 다운로드 시작${fromServer ? ' (서버 진본)' : ' (서버 응답 없음 — 현재 화면 기준)'}`,
+      `💾 ${filename} 다운로드 시작${fromServer ? ' (서버 진본)' : ' (현재 화면 기준)'}`,
     );
   } catch (err) {
     console.error('[Export] 에러:', err);

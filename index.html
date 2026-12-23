@@ -18,7 +18,7 @@
       rel="stylesheet"
       href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard-dynamic-subset.min.css"
     />
-    <link rel="stylesheet" href="css/app.css?v=20260907c" />
+    <link rel="stylesheet" href="css/app.css?v=20261223a" />
   </head>
   <body>
     <div class="app">
@@ -41,6 +41,26 @@
           style="margin-left: 8px"
         >
           🔄 다시 시도
+        </button>
+      </div>
+
+      <!-- 저장 충돌 배너 — 이 화면과 다른 기기에서 각각 데이터를 수정했을 때 sync.js resolveConflict 가 표시한다. -->
+      <!-- 이 상태에서는 어느 쪽 내용도 덮어쓰지 않도록 자동 저장이 잠긴다. -->
+      <div id="conflictBanner" class="file-warn" style="display: none">
+        ⚠️
+        <b>다른 기기에서 먼저 저장한 내용이 있어 이 화면의 저장을 멈췄습니다</b
+        ><br />
+        새로고침하면 최신 데이터를 불러옵니다. 이 화면에서 방금 수정한 내용은
+        서버에 저장되지 않았으니, 필요하면 먼저 파일로 내려받으세요.
+        <button class="btn" onclick="exportJSON()" style="margin-left: 8px">
+          💾 이 화면 내려받기
+        </button>
+        <button
+          class="btn"
+          onclick="location.reload()"
+          style="margin-left: 8px"
+        >
+          🔄 새로고침
         </button>
       </div>
 
@@ -871,15 +891,15 @@
     <!-- → main.js 부트스트랩(반드시 마지막에 실행). -->
     <!-- ?v= 캐시 스탬프 — js/css를 수정해 배포할 때마다 반드시 함께 올릴 것. index.html은 항상 재검증되므로 -->
     <!-- 스탬프가 바뀌면 브라우저가 js/css를 강제로 새로 받는다 (HTML만 새것 + JS는 구캐시인 어긋남 사고 방지). -->
-    <script src="js/constants.js?v=20260907c"></script>
-    <script src="js/state.js?v=20260907c"></script>
-    <script src="js/calc.js?v=20260907c"></script>
-    <script src="js/render.js?v=20260907c"></script>
-    <script src="js/charts.js?v=20260907c"></script>
-    <script src="js/data-io.js?v=20260907c"></script>
-    <script src="js/fetch.js?v=20260907c"></script>
-    <script src="js/sync.js?v=20260907c"></script>
-    <script src="js/broker.js?v=20260907c"></script>
-    <script src="js/main.js?v=20260907c"></script>
+    <script src="js/constants.js?v=20261223a"></script>
+    <script src="js/state.js?v=20261223a"></script>
+    <script src="js/calc.js?v=20261223a"></script>
+    <script src="js/render.js?v=20261223a"></script>
+    <script src="js/charts.js?v=20261223a"></script>
+    <script src="js/data-io.js?v=20261223a"></script>
+    <script src="js/fetch.js?v=20261223a"></script>
+    <script src="js/sync.js?v=20261223a"></script>
+    <script src="js/broker.js?v=20261223a"></script>
+    <script src="js/main.js?v=20261223a"></script>
   </body>
 </html>

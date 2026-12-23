@@ -1,6 +1,6 @@
 // ============================================================================
 // 앱 시작점(부트스트랩) — 전역 노출·boot·bootstrap 실행.
-// 데이터는 서버(KV)에서만 로드한다(서버 단일 소스 — localStorage 캐시 없음).
+// 데이터는 서버에서만 로드한다(서버 단일 소스 — localStorage 캐시 없음).
 // 404 는 신규 사용자(빈 상태)로 취급하고, 그 외 실패 시에는 자동 저장을 잠근 채
 // (#bootFailBanner) 재시도만 안내한다 — 빈 화면이 자동 저장으로 서버 데이터를
 // 덮어쓰는 사고를 막기 위해서다.
@@ -62,10 +62,10 @@ function showBootFail(reason) {
   if (msg) msg.textContent = reason;
 }
 
-// 데이터 부트스트랩 — 서버(KV)가 유일한 데이터 원천이다.
+// 데이터 부트스트랩 — 서버가 유일한 데이터 원천이다.
 // 200: 내 저장본으로 state 교체 / 404: 신규 사용자(빈 상태로 시작) — 이 두 경우만
-// 자동 저장 잠금(syncEnabled, sync.js)을 해제한다. 그 외 오류·네트워크 실패는
-// 잠금을 유지한 채 배너로 알린다. 어떤 경우에도 화면은 뜬다(boot 는 항상 실행).
+// 자동 저장 잠금(syncEnabled, sync.js)을 해제한다. 그 외 오류·네트워크 실패·형식이 깨진
+// 응답은 잠금을 유지한 채 배너로 알린다. 어떤 경우에도 화면은 뜬다(boot 는 항상 실행).
 // 어느 사용자의 데이터를 받는지는 Cloudflare Access 로그인 세션이 결정한다.
 async function bootstrap() {
   // 구 체제 잔재 일회성 청소 — localStorage 캐시와 기기 저장 비번은 더 이상 안 쓴다.
@@ -75,24 +75,22 @@ async function bootstrap() {
   } catch {
     // localStorage 를 쓸 수 없는 환경(사생활 보호 모드 등)이면 청소를 건너뛴다
   }
+  let latest = null;
   try {
-    const res = await fetch('/api/portfolio', { cache: 'no-store' });
-    if (res.ok) {
-      const data = await res.json();
-      if (data && Array.isArray(data.holdings)) {
-        state = migrateState({ ...defaultState(), ...data });
-      }
-      syncEnabled = true;
-    } else if (res.status === 404) {
-      syncEnabled = true; // 신규 사용자 — 빈 포트폴리오로 시작, 저장 허용
-    } else {
-      showBootFail('서버 응답 오류 (HTTP ' + res.status + ')');
-    }
-  } catch {
+    latest = await fetchServerState(); // 신규 사용자는 null — 빈 포트폴리오로 시작
+    if (latest) state = latest.state;
+    syncEnabled = true;
+  } catch (err) {
+    console.error('[Boot] 서버 로드 실패:', err);
     showBootFail(
-      '서버에 연결하지 못했습니다 — 네트워크 확인 후 새로고침하세요',
+      /^HTTP|형식/.test(err.message)
+        ? '서버 응답 오류 (' + err.message + ')'
+        : '서버에 연결하지 못했습니다 — 네트워크 확인 후 새로고침하세요',
     );
   }
+  // 불러온 내용을 "저장된 상태"로 기록한 뒤 화면을 띄운다 — 열기만 해도 저장이 일어나면
+  // 오래된 화면이 다른 기기의 저장본과 충돌한다. 저장은 실제로 바뀐 것이 있을 때만 한다.
+  markSynced(latest ? latest.rev : 0);
   boot();
 }
 

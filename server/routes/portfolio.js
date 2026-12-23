@@ -7,6 +7,10 @@ import { requireAuth } from '../lib/access.js';
 
 const MAX_BYTES = 5 * 1024 * 1024; // 5MB 상한 (현재 데이터 ~90KB)
 
+// 저장본 리비전 헤더 — GET 이 내려준 값을 PUT 이 그대로 돌려보내야 저장된다(sync.js 가 같은 이름을 쓴다).
+// ETag/If-Match 를 쓰지 않는 이유는 Cloudflare 가 압축하면서 ETag 를 바꿀 수 있어서다.
+const REV_HEADER = 'X-Portfolio-Rev';
+
 // KST 날짜 — UTC 에 9시간을 더하는 산술이라 서버 TZ 와 무관하다 (toLocale* 금지).
 const kstDate = () =>
   new Date(Date.now() + 9 * 3600 * 1000).toISOString().slice(0, 10);
@@ -24,20 +28,24 @@ export default function portfolioRoutes(db) {
     // 원본은 KV 키 v:<문자열> 조회라 ?version=latest 가 404 였다 — 날짜 형식만 버전으로 인정해 같은 동작 유지.
     if (version && !/^\d{4}-\d{2}-\d{2}$/.test(version))
       return res.status(404).type('text/plain').send('not found');
-    const data = db.getPortfolio(req.email, version || 'latest');
-    if (data === null)
+    const row = db.getPortfolio(req.email, version || 'latest');
+    if (row === null)
       return res.status(404).type('text/plain').send('not found');
     const headers = { 'Content-Type': 'application/json' };
+    // 과거 버전의 리비전으로는 저장할 수 없으므로 현재본에만 붙인다.
+    if (!version) headers[REV_HEADER] = String(row.rev);
     // ?download=1 — 브라우저가 파일로 저장하도록 첨부 헤더를 붙인다 (백업 다운로드용).
     if (req.query.download === '1') {
       headers['Content-Disposition'] =
         `attachment; filename="portfolio_${version || kstDate()}.json"`;
     }
-    res.set(headers).send(data);
+    res.set(headers).send(row.json);
   });
 
   // PUT — 크기 상한과 최소한의 형태 검증(holdings 배열 존재)만 하고 latest 와 날짜 버전에 나눠 쓴다.
-  // 응답의 version(KST 날짜)은 클라이언트가 저장 확인용으로만 쓴다.
+  // 리비전이 현재본과 다르면 409 — 오래 열어 둔 탭이 다른 기기의 새 저장본을 덮어쓰는 사고 방지.
+  // 헤더가 없으면 첫 저장(0)으로 보므로, 이미 저장본이 있는 사용자의 헤더 없는 PUT 도 409 다.
+  // 응답의 rev 는 다음 PUT 에 쓸 리비전, version(KST 날짜)은 저장 확인용이다.
   r.put('/', (req, res) => {
     const body = typeof req.body === 'string' ? req.body : '';
     if (Buffer.byteLength(body, 'utf8') > MAX_BYTES) {
@@ -57,8 +65,16 @@ export default function portfolioRoutes(db) {
         .send('invalid body: expected app state');
     }
     const date = kstDate();
-    db.putPortfolio(req.email, body, date);
-    res.json({ ok: true, version: date });
+    const base = req.get(REV_HEADER);
+    const rev = db.putPortfolio(
+      req.email,
+      body,
+      date,
+      base === '*' ? '*' : Number(base ?? 0),
+    );
+    if (rev === null)
+      return res.status(409).type('text/plain').send('stale revision');
+    res.json({ ok: true, version: date, rev });
   });
 
   return r;

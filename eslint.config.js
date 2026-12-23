@@ -32,9 +32,9 @@ export default [
     },
   },
 
-  // 서버 — Node ESM
+  // 서버·테스트 — Node ESM
   {
-    files: ['server/**/*.js', 'eslint.config.js'],
+    files: ['server/**/*.js', 'test/**/*.js', 'eslint.config.js'],
     languageOptions: {
       sourceType: 'module',
       globals: globals.node,

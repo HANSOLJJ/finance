@@ -41,6 +41,7 @@ CREATE TABLE broker_token (       -- 증권사 접근 토큰 캐시
 ## 쓰기 동작 (라우트가 지키는 규칙)
 
 - **포트폴리오 PUT** — 트랜잭션(`BEGIN IMMEDIATE`)으로 `latest` 와 오늘(KST) 날짜 행 **두 개를 upsert**. 날짜 행이 자동 롤백 스냅샷이 된다 (`GET /api/portfolio?version=YYYY-MM-DD`).
+- **저장 충돌 검사** — `latest` 행의 `updated_at` 이 리비전이다. GET 응답 헤더 `X-Portfolio-Rev` 로 내려가고, PUT 은 같은 헤더로 그 값을 돌려보내야 한다. 다르면 쓰지 않고 **409** (오래 열어 둔 탭이 다른 기기의 저장본을 덮어쓰는 사고 방지). 저장본이 없는 첫 저장은 `0`, 헤더가 없어도 `0` 으로 본다. `curl` 로 강제로 덮어쓸 때만 `X-Portfolio-Rev: *`.
 - **연결 PUT** — 해당 email 의 행 **전체 교체**(삭제 후 순서대로 INSERT, `ORDER BY rowid` 가 등록 순서). creds 가 바뀐 연결은 토큰 행도 같이 지워 재발급을 강제한다.
 - **연결 DELETE** — 남은 행을 재암호화하지 않는다 (복호 실패 행의 암호문 보존).
 - 빗썸은 요청마다 JWT 를 새로 서명하는 방식이라 `broker_token` 행이 생기지 않는다.
