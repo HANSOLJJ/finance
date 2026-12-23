@@ -19,11 +19,16 @@ const cssVar = (name, fallback) =>
   getComputedStyle(document.documentElement).getPropertyValue(name).trim() ||
   fallback;
 
+// 이력 차트에서 사용자가 켜고 끈 라인 (라벨 → 보임 여부).
+const _histVis = {};
+
 // 모든 차트를 destroy 후 재생성하는 메인 렌더 진입점 (도넛 2종·막대 2종·트리맵·이력 라인).
 // 부분 업데이트 없이 항상 전체를 다시 만드는 단순 전략 — state 가 바뀔 때마다 render.js/calc.js/fetch.js 에서 호출된다.
-// 이력 차트의 legend 가시성만은 renderCharts._histPrevVis 에 라벨 기준으로 저장해 재생성 후 복원 (모드 토글 시 유지 목적).
+// 이력 차트의 legend 가시성만은 _histVis 에 라벨 기준으로 저장해 재생성 후 복원 (모드 토글 시 유지 목적).
 // 도넛/막대는 대시보드의 viewScope(유동만/전체)에 따라 calc.js 의 scoped* 계열 합계 함수로 전환된다.
 function renderCharts() {
+  // CDN 이 막혀 라이브러리가 없으면 차트만 건너뛴다 — 안내는 main.js boot() 가 한 번 띄운다.
+  if (typeof Chart === 'undefined') return;
   // 축 눈금·범례 글자, 격자 기본선, 툴팁 배경을 팔레트에 맞춘다. 이 함수가 모든 차트를 destroy 후 재생성하므로
   // 여기서 defaults 를 바꾸면 전 차트에 반영된다(이미 만들어진 인스턴스엔 소급되지 않음 — 그래서 재생성 앞에 둔다).
   Chart.defaults.color = cssVar('--text-muted', '#67645c');
@@ -32,20 +37,14 @@ function renderCharts() {
   Chart.defaults.plugins.tooltip.titleColor = cssVar('--card', '#ffffff');
   Chart.defaults.plugins.tooltip.bodyColor = cssVar('--card', '#ffffff');
   Chart.defaults.plugins.tooltip.footerColor = cssVar('--card', '#ffffff');
-  // 이력 차트의 legend 보이기/숨기기 상태를 라벨 기준으로 저장 (모드 토글 시 보존)
-  const histPrevVis = {};
-  if (charts.hist) {
-    charts.hist.data.datasets.forEach((ds, i) => {
-      // label에서 ' (USD)' 접미사 제거하여 stable key 생성
-      const key = (ds.label || '').replace(/\s*\(USD\)$/, '');
-      histPrevVis[key] = charts.hist.isDatasetVisible(i);
-    });
-  }
+  // 이력 차트의 legend 보이기/숨기기 상태를 라벨 기준으로 저장 (모드 토글 시 보존).
+  // 지금 모드에 없는 라인의 상태는 덮지 않고 남겨 두었다가 그 라인이 다시 나올 때 쓴다.
+  charts.hist?.data.datasets.forEach((ds, i) => {
+    _histVis[ds.label] = charts.hist.isDatasetVisible(i);
+  });
   // 기존 인스턴스를 모두 파기해 canvas 를 비운다 (중복 생성 시 Chart.js 가 예외를 던짐).
   Object.values(charts).forEach((c) => c?.destroy?.());
   charts = {};
-  // 다음 차트 빌드에서 참조할 수 있게 클로저 스코프 변수로 노출
-  renderCharts._histPrevVis = histPrevVis;
 
   const total = grandTotal();
   const scoped = isLiquidScope();
@@ -184,9 +183,6 @@ function renderCharts() {
     options: barOpts(),
   });
 
-  // 종목별 트리맵 (분석 탭)
-  renderTreemap();
-
   // ==== 이력 라인 차트 (이력 탭) — state.history 스냅샷 배열 기반, 값 단위는 USD (환율 라인만 KRW/USD) ====
   const ctx6 = document.getElementById('historyChart');
   // 차트 모드 버튼 상태 동기화 (state 기준)
@@ -260,7 +256,6 @@ function renderCharts() {
   const dataReal = isNorm ? toPct(realUSDLine) : realUSDLine;
   const dataInflation = isNorm ? toPct(inflationLine) : inflationLine;
   const dataM2 = isNorm ? toPct(m2Line) : m2Line;
-  const dataFX = isNorm ? toPct(fxLineAbs) : fxLineAbs; // 환율은 정규화 모드에서만 노출
 
   // 벤치마크 라인 (정규화 모드 전용) — 스냅샷에 기록된 S&P500/나스닥 종가(fetch.js가
   // 시세 갱신 시 수집·백필)를 첫 유효값 기준 %로 정규화해 시장 대비 성과를 비교한다.
@@ -298,15 +293,8 @@ function renderCharts() {
     _memos: snapMemos,
   };
 
-  // 이전 차트의 legend 상태 복원용 헬퍼 (라벨 ' (USD)' 접미사 제거하여 매칭)
-  const prevVis = renderCharts._histPrevVis || {};
-  const visFor = (label, defaultHidden) => {
-    const key = label.replace(/\s*\(USD\)$/, '');
-    if (Object.prototype.hasOwnProperty.call(prevVis, key)) {
-      return !prevVis[key]; // 이전 상태 복원 (visible=true → hidden=false)
-    }
-    return defaultHidden;
-  };
+  // 사용자가 범례에서 꺼 둔 라인인지 (처음 나오는 라인은 켜 둔다)
+  const isHidden = (label) => _histVis[label] === false;
 
   const datasets = [
     {
@@ -322,7 +310,7 @@ function renderCharts() {
       pointBackgroundColor: cssVar('--text', '#0f172a'),
       pointRadius: 5,
       spanGaps: true,
-      hidden: visFor('총자산 (명목 USD)', false),
+      hidden: isHidden('총자산 (명목 USD)'),
     },
     {
       label: '실질 자산 (CPI 보정, 첫 스냅샷 구매력 기준)',
@@ -335,7 +323,7 @@ function renderCharts() {
       pointBackgroundColor: '#14b8a6',
       pointRadius: 3,
       spanGaps: true,
-      hidden: visFor('실질 자산 (CPI 보정, 첫 스냅샷 구매력 기준)', false),
+      hidden: isHidden('실질 자산 (CPI 보정, 첫 스냅샷 구매력 기준)'),
     },
     {
       label: '인플레이션 기준선 (CPI)',
@@ -348,7 +336,7 @@ function renderCharts() {
       pointRadius: 3,
       pointBackgroundColor: cssVar('--danger', '#dc2626'),
       spanGaps: true,
-      hidden: visFor('인플레이션 기준선 (CPI)', false),
+      hidden: isHidden('인플레이션 기준선 (CPI)'),
     },
     {
       label: 'M2 통화공급 기준선',
@@ -361,11 +349,15 @@ function renderCharts() {
       pointRadius: 3,
       pointBackgroundColor: '#9333ea',
       spanGaps: true,
-      hidden: visFor('M2 통화공급 기준선', false),
+      hidden: isHidden('M2 통화공급 기준선'),
     },
-    {
+  ];
+
+  // 환율·지수·TWR 은 단위가 달러가 아니라서 절대값 모드에는 넣지 않는다.
+  if (isNorm) {
+    datasets.push({
       label: 'USD/KRW 환율',
-      data: dataFX,
+      data: toPct(fxLineAbs),
       borderColor: '#f97316',
       backgroundColor: 'transparent',
       tension: 0.25,
@@ -374,17 +366,16 @@ function renderCharts() {
       pointRadius: 3,
       pointBackgroundColor: '#f97316',
       spanGaps: true,
-      // 절대값 모드는 항상 숨김 (단위 불일치). 정규화 모드는 이전 상태 보존, 기본 visible
-      hidden: !isNorm ? true : visFor('USD/KRW 환율', false),
-    },
-  ];
+      hidden: isHidden('USD/KRW 환율'),
+    });
+  }
 
   // 벤치마크 라인은 지수 데이터가 있는 스냅샷이 하나라도 있을 때만 추가한다
   // (첫 시세 갱신 전에는 범례에도 안 나타나 기존 화면과 동일).
-  if (spxLine.some((v) => v !== null)) {
+  if (isNorm && spxLine.some((v) => v !== null)) {
     datasets.push({
       label: 'S&P500',
-      data: isNorm ? toPct(spxLine) : [],
+      data: toPct(spxLine),
       borderColor: cssVar('--text-muted', '#64748b'),
       backgroundColor: 'transparent',
       tension: 0.25,
@@ -393,14 +384,13 @@ function renderCharts() {
       pointRadius: 2,
       pointBackgroundColor: cssVar('--text-muted', '#64748b'),
       spanGaps: true,
-      // 지수 포인트 단위라 절대값(USD) 모드에선 숨김. 정규화 모드는 이전 상태 보존
-      hidden: !isNorm ? true : visFor('S&P500', false),
+      hidden: isHidden('S&P500'),
     });
   }
-  if (ndxLine.some((v) => v !== null)) {
+  if (isNorm && ndxLine.some((v) => v !== null)) {
     datasets.push({
       label: '나스닥',
-      data: isNorm ? toPct(ndxLine) : [],
+      data: toPct(ndxLine),
       borderColor: cssVar('--c-fstock', '#0ea5e9'),
       backgroundColor: 'transparent',
       tension: 0.25,
@@ -409,16 +399,16 @@ function renderCharts() {
       pointRadius: 2,
       pointBackgroundColor: cssVar('--c-fstock', '#0ea5e9'),
       spanGaps: true,
-      hidden: !isNorm ? true : visFor('나스닥', false),
+      hidden: isHidden('나스닥'),
     });
   }
 
   // TWR 라인은 입출금 기록이 1건 이상일 때만 추가한다 (기록 없으면 명목 수익률과 같아
   // 정보가 없고, 이력 차트가 기능 추가 전과 동일하게 보이도록 범례에서도 제외).
-  if ((state.cashflows || []).length > 0) {
+  if (isNorm && (state.cashflows || []).length > 0) {
     datasets.push({
       label: '실투자 수익률 (TWR·KRW)',
-      data: isNorm ? twrLine : [],
+      data: twrLine,
       borderColor: cssVar('--success', '#158240'),
       backgroundColor: 'transparent',
       tension: 0.25,
@@ -427,8 +417,7 @@ function renderCharts() {
       pointRadius: 3,
       pointBackgroundColor: cssVar('--success', '#158240'),
       spanGaps: true,
-      // % 시계열이라 절대값(USD) 모드에선 숨김. 정규화 모드는 이전 상태 보존, 기본 visible
-      hidden: !isNorm ? true : visFor('실투자 수익률 (TWR·KRW)', false),
+      hidden: isHidden('실투자 수익률 (TWR·KRW)'),
     });
   }
 
@@ -438,6 +427,9 @@ function renderCharts() {
     data: { labels: sorted.map((s) => s.date), datasets },
     options: isNorm ? normLineOpts(rawMap) : usdLineOpts(rawMap),
   });
+
+  // 종목별 트리맵 (분석 탭) — 별도 플러그인이라 받지 못했을 때 다른 차트까지 막지 않도록 마지막에 그린다.
+  renderTreemap();
 }
 
 // 이력 차트 모드 토글 ('absolute'=절대값 USD / 'normalized'=첫 스냅샷 대비 % 변화).
@@ -457,8 +449,7 @@ function setChartMode(mode) {
 }
 
 // 절대값 모드 이력 라인 차트 옵션 (Y축 $ 축약 표시, 1000 이상은 k 단위).
-// rawMap: 라벨 → {abs 배열, unit} 맵. 툴팁 label 에서 단위 분기(fx=KRW/USD, 그 외 USD)에,
-// footer 에서 스냅샷 메모(_memos) 표시에 쓰인다. renderCharts 에서만 호출.
+// rawMap 은 툴팁 footer 의 스냅샷 메모(_memos) 표시에 쓰인다. renderCharts 에서만 호출.
 function usdLineOpts(rawMap) {
   return {
     responsive: true,
@@ -467,18 +458,7 @@ function usdLineOpts(rawMap) {
       legend: { position: 'top', labels: { boxWidth: 12, font: { size: 11 } } },
       tooltip: {
         callbacks: {
-          label: (ctx) => {
-            const label = ctx.dataset.label;
-            const val = ctx.parsed.y;
-            const info = rawMap && rawMap[label];
-            // 환율인 경우(현재는 절대값 모드에서 숨김이라 호출될 일 적음)
-            if (info && info.unit === 'fx') {
-              return (
-                label + ': ' + (val != null ? val.toFixed(2) + ' KRW/USD' : '—')
-              );
-            }
-            return label + ': ' + fmtUSD(val);
-          },
+          label: (ctx) => ctx.dataset.label + ': ' + fmtUSD(ctx.parsed.y),
           footer: (ctx) => {
             try {
               const idx = ctx && ctx[0] ? ctx[0].dataIndex : null;
@@ -686,16 +666,20 @@ let _treemapHidden = new Set();
 // 같은 종목이 여러 계좌(카테고리)에 흩어져 있으면 _mergedPnL(Σ손익/Σ원금)의 통합 수익률 사용.
 let _treemapHeat = false;
 
-// 같은 종목(같은 ticker, 같은 자산타입)을 하나로 합치기 — 여러 계좌(연금/ISA/일반 등)에
+// 같은 종목(같은 종목코드, 같은 자산타입)을 하나로 합치기 — 여러 계좌(연금/ISA/일반 등)에
 // 흩어진 동일 종목을 트리맵에서 한 타일로 보여주기 위한 전처리.
-// ticker 가 없으면 (현금/금/부동산 등) name + assetType 으로 매칭.
+// 검색으로 넣은 행은 '005930.KS', 증권사 동기화 행은 '005930' 이고 코인은 동기화 행에 ticker 가 없으므로,
+// symbol 을 우선하고 거래소 접미사를 뗀 값으로 비교한다. 코드가 없으면 (금/부동산 등) 이름으로 매칭.
 // 합치면서 통합 손익(_mergedPnL = Σ손익/Σ원금, KRW)과 표시용 이름들(_displayName/_shortName/_displayTicker)을 계산해 붙인다.
 function mergeHoldingItems(rawItems) {
   const groups = new Map();
   for (const it of rawItems) {
     const key =
-      ((it.ticker || it.symbol || it.name || '').trim().toLowerCase() ||
-        '__empty__') +
+      (
+        (it.symbol || it.ticker || '').trim().replace(/\.(KS|KQ)$/i, '') ||
+        (it.name || '').trim() ||
+        '__empty__'
+      ).toLowerCase() +
       '|' +
       it._atype;
     if (!groups.has(key)) {
@@ -1018,8 +1002,8 @@ function renderTreemap() {
       <button class="crumb-back" id="treemap-back-btn">← 전체로</button>
       <span style="color:var(--text-muted)">전체</span>
       <span style="color:var(--text-muted)">›</span>
-      <span class="crumb-current">${_treemapDrill}</span>
-      <span class="crumb-total-label">${_treemapDrill} 총합</span>
+      <span class="crumb-current">${escapeHtml(_treemapDrill)}</span>
+      <span class="crumb-total-label">${escapeHtml(_treemapDrill)} 총합</span>
       <span class="crumb-total-amt">${fmtKRWshort(visibleTotal)}</span>
       <span class="crumb-extra">${items.length}개 종목 · 전체의 ${drillPctOfWhole}%</span>
     `;
@@ -1114,7 +1098,7 @@ function renderTreemap() {
     const baseColor =
       ASSET_TYPE_COLORS[_treemapDrill] || cssVar('--c-pension-fund', '#94a3b8');
     legendEl.innerHTML = `
-      <span class="lg-item"><span class="lg-swatch" style="background:${baseColor}"></span>${_treemapDrill} (${items.length}개 종목)</span>
+      <span class="lg-item"><span class="lg-swatch" style="background:${baseColor}"></span>${escapeHtml(_treemapDrill)} (${items.length}개 종목)</span>
       <span class="lg-item" style="color:var(--text-muted)">종목마다 다른 색상 · 큰 사각형일수록 비중 높음</span>
     `;
   } else {

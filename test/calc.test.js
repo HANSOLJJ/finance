@@ -66,3 +66,22 @@ test('TWR 은 입출금 효과를 빼고, MDD 는 고점 대비 낙폭을 잡는
   near(twr[2].cum, -0.2);
   near(a.run('computeRiskStats().mdd'), 0.2);
 });
+
+test('트리맵은 입력 경로가 달라도 같은 종목을 한 타일로 합친다', () => {
+  const row = (name, ticker, symbol, _atype = '주식') => ({
+    ...{ id: name, name, _name: name, ticker, symbol, _atype },
+    ...{ category: '국내주식', quantity: '1', price: '10', _value: 10 },
+  });
+  const a = app();
+  a.set('globalThis.rows', [
+    row('삼성전자', '005930.KS', '005930'),
+    row('삼성전자(동기화)', '005930', '005930'),
+    row('접미사만', '005930.KS', ''),
+    row('비트코인', 'bitcoin', 'BTC', '암호화폐'),
+    row('BTC', '', 'BTC', '암호화폐'),
+    row('금 A', '', '', '금'),
+    row('금 B', '', '', '금'),
+  ]);
+  const values = a.get('mergeHoldingItems(rows).map((x) => x._value)');
+  assert.deepEqual(values.sort(), [10, 10, 20, 30]);
+});

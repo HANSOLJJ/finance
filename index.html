@@ -11,8 +11,17 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>자산 포트폴리오</title>
     <!-- 차트 라이브러리(CDN) — Chart.js 본체와 트리맵 플러그인. charts.js 보다 먼저, 이 순서로 로드돼야 한다. -->
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/chartjs-chart-treemap@3.1.0/dist/chartjs-chart-treemap.min.js"></script>
+    <!-- integrity 는 CDN 의 파일이 바뀌면 실행을 막는다. 버전을 올리면 해시도 새 파일의 값으로 바꿀 것. -->
+    <script
+      src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"
+      integrity="sha384-bs/nf9FbdNouRbMiFcrcZfLXYPKiPaGVGplVbv7dLGECccEXDW+S3zjqSKR5ZEaD"
+      crossorigin="anonymous"
+    ></script>
+    <script
+      src="https://cdn.jsdelivr.net/npm/chartjs-chart-treemap@3.1.0/dist/chartjs-chart-treemap.min.js"
+      integrity="sha384-+CtR19xrp3GBtf1ET0J0NLjBv/XhWf1HOOqYgKkWm5HNfxLBcaSXHTn1Ong2OQFR"
+      crossorigin="anonymous"
+    ></script>
     <!-- Pretendard 웹폰트(동적 서브셋 — 쓰인 글자 범위의 woff2 만 내려받는다). app.css 의 font-family 첫 항목이 이 링크에 의존한다. -->
     <link
       rel="stylesheet"

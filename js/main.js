@@ -44,6 +44,8 @@ function boot() {
   initHelpTapTooltips(); // ? 툴팁 터치(탭) 토글 — 모바일 대응
 
   render();
+  if (typeof Chart === 'undefined')
+    toast('⚠️ 차트 라이브러리를 받지 못해 차트 없이 표시합니다');
   updateFxBadge();
   updateSyncIndicator(); // ☁️ 헤더·설정 탭 동기화 상태 초기 표시
   refreshBrokerConnections(); // 🔗 설정 탭 증권사 연결 목록 (실패해도 무해 — 내부 try/catch)
