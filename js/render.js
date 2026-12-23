@@ -1061,26 +1061,7 @@ function renderHoldings() {
     addBtn.textContent = `+ ${c.key} ${c.amountOnly ? '항목' : '종목'} 추가`;
     addBtn.onclick = (e) => {
       e.stopPropagation();
-      state.holdings.push({
-        id: uid(),
-        category: c.key,
-        name: '',
-        account: '',
-        ticker: '',
-        symbol: '',
-        quantity: c.amountOnly ? '1' : '',
-        price: '',
-        priceUSD: '',
-        avgPrice: '',
-        avgPriceUSD: '',
-        exposure: DEFAULT_EXPOSURE_BY_CAT[c.key],
-        memo: '',
-        assetType: c.assetTypeFixed || '주식',
-        liquidity: DEFAULT_LIQUIDITY_BY_CAT[c.key] || 'liquid',
-        lastFetched: '',
-        source: '',
-        syncedAt: '', // 수동 입력 행 (증권사 동기화 마커 없음)
-      });
+      state.holdings.push(newHolding(c.key));
       render();
     };
     body.appendChild(addBtn);

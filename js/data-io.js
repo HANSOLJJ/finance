@@ -181,26 +181,22 @@ function applyHistoricalAsset(data) {
   // 1. 현재 holdings에 추가 (amount-only로 처리: price=금액, quantity=1)
   // 카테고리가 amountOnly가 아니어도 단순화 위해 quantity=1, price=금액으로 저장
   // (퇴직연금/연금저축은 hasTicker인데 사용자 편의상 amount 입력으로 처리)
-  state.holdings.push({
-    id: uid(),
-    category: data.category,
-    name: data.name,
-    account: data.account || '',
-    ticker: '',
-    symbol: '',
-    quantity: '1',
-    price: String(data.amount),
-    priceUSD: '',
-    avgPrice: '',
-    avgPriceUSD: '',
-    exposure: data.exposure,
-    memo: '소급 추가',
-    assetType,
-    liquidity: data.liquidity,
-    lastFetched: '',
-    source: '',
-    syncedAt: '', // 수동 입력 행 (증권사 동기화 마커 없음)
-  });
+  // 금액형 카테고리의 '달러(노출)' 행은 price 를 달러로 읽으므로(calc.js holdingValue) 환산해 넣는다.
+  const inUSD = cat?.amountOnly && data.exposure === '달러(노출)';
+  const price = inUSD
+    ? (data.amount / (num(state.usdKrwRate) || 1380)).toFixed(2)
+    : String(data.amount);
+  state.holdings.push(
+    newHolding(data.category, {
+      name: data.name,
+      account: data.account || '',
+      quantity: '1',
+      price,
+      exposure: data.exposure,
+      memo: '소급 추가',
+      liquidity: data.liquidity,
+    }),
+  );
 
   // 2. 모든 스냅샷에 동일 금액 가산
   state.history.forEach((snap) => {
@@ -209,7 +205,7 @@ function applyHistoricalAsset(data) {
     if (snap.fxRate) snap.totalUSD = snap.total / snap.fxRate;
     if (data.exposure === '원화') {
       snap.krw = (snap.krw || 0) + amt;
-    } else {
+    } else if (data.exposure === '달러(노출)') {
       snap.usd = (snap.usd || 0) + amt;
       snap.usdTotal = snap.usd;
     }
@@ -313,13 +309,20 @@ function importJSON(e) {
 // 자동 저장 체제에선 복원이 곧 서버 덮어쓰기이므로 교체 전에 confirm 을 받고,
 // 확정 시 defaultState()에 백업을 덮어씌워 migrateState()로 보정한 뒤
 // 디바운스 없이 즉시 서버에 반영한다(사고 복구는 명시적 행동이라 바로 저장).
+// 저장이 잠긴 상태(다른 기기와 충돌)에서는 복원해도 서버에 남지 않으므로 시작하지 않는다.
 // 실패 시 state를 건드리지 않고 alert만 띄운다. 잘못 복원해도 서버의 날짜별 버전(90일)으로 재복구 가능.
 function applyImportedJSON(text, fileName) {
   try {
+    if (!syncEnabled)
+      throw new Error('저장이 멈춘 상태입니다. 새로고침한 뒤 다시 시도하세요');
     if (!text) throw new Error('파일이 비어있습니다');
     const data = JSON.parse(text);
-    if (!data.holdings || !Array.isArray(data.holdings))
+    const isRow = (x) => x && typeof x === 'object';
+    if (!Array.isArray(data?.holdings) || !data.holdings.every(isRow))
       throw new Error('잘못된 형식: holdings 배열 없음');
+    const hasDate = (x) => isRow(x) && typeof x.date === 'string';
+    if (![data.history, data.cashflows].every((a) => (a ?? []).every(hasDate)))
+      throw new Error('잘못된 형식: 날짜 없는 이력');
     // assetTypeTargets 또는 (레거시) catTargets 중 하나는 있어야 함
     if (!data.assetTypeTargets && !data.catTargets)
       throw new Error('잘못된 형식: 목표 비중 없음');
@@ -329,7 +332,9 @@ function applyImportedJSON(text, fileName) {
       )
     )
       return;
-    state = migrateState({ ...defaultState(), ...data });
+    // 보정까지 끝난 뒤에 교체한다 — 도중에 실패하면 지금 데이터가 그대로 남는다.
+    const next = migrateState({ ...defaultState(), ...data });
+    state = next;
     saveState();
     flushServerSave();
     render();

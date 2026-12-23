@@ -18,28 +18,7 @@
 // main.js bootstrap()이 서버 데이터를 { ...defaultState(), ...data }로 합칠 때도 사용.
 function defaultState() {
   return {
-    holdings: CATEGORIES.flatMap((c) => [
-      {
-        id: uid(),
-        category: c.key,
-        name: '',
-        account: '',
-        ticker: '',
-        symbol: '',
-        quantity: c.amountOnly ? '1' : '',
-        price: '',
-        priceUSD: '',
-        avgPrice: '',
-        avgPriceUSD: '', // 평단가 (P&L 계산용)
-        exposure: DEFAULT_EXPOSURE_BY_CAT[c.key],
-        memo: '',
-        assetType: c.assetTypeFixed || '주식',
-        liquidity: DEFAULT_LIQUIDITY_BY_CAT[c.key] || 'liquid',
-        lastFetched: '',
-        source: '',
-        syncedAt: '', // 증권사 동기화 마커 ('' = 수동 입력, broker.js 참조)
-      },
-    ]),
+    holdings: CATEGORIES.map((c) => newHolding(c.key)),
     assetTypeTargets: { ...DEFAULT_ASSET_TYPE_TARGETS },
     expTargets: { ...DEFAULT_EXP_TARGETS },
     history: [],
@@ -56,6 +35,34 @@ function defaultState() {
     holdingMemos: {}, // { [normalizedName]: memoText } - 종목명 기준 멀티라인 메모 (자산 입력의 짧은 라벨 memo와 별개)
     viewScope: 'all', // 'all' | 'liquid' — 대시보드/분석탭 표시 기준 (전체 자산 vs 유동만)
     lastUpdated: localDateStr(),
+  };
+}
+
+// 보유 자산 행 1개를 카테고리 기본값으로 만든다. 행의 필드 구성은 여기 한 곳에서만 정한다 —
+// 행 추가 버튼·소급 추가·증권사 동기화가 모두 이 함수에 필요한 값만 넘겨 쓴다.
+// 필드를 추가하면 기존 저장본을 위해 migrateState()에도 기본값을 넣을 것.
+function newHolding(category, overrides = {}) {
+  const cat = CATEGORY_MAP[category];
+  return {
+    id: uid(),
+    category,
+    name: '',
+    account: '',
+    ticker: '',
+    symbol: '',
+    quantity: cat?.amountOnly ? '1' : '',
+    price: '',
+    priceUSD: '',
+    avgPrice: '',
+    avgPriceUSD: '', // 평단가 (P&L 계산용)
+    exposure: DEFAULT_EXPOSURE_BY_CAT[category] || '원화',
+    memo: '',
+    assetType: cat?.assetTypeFixed || '주식',
+    liquidity: DEFAULT_LIQUIDITY_BY_CAT[category] || 'liquid',
+    lastFetched: '',
+    source: '', // 증권사 동기화 마커 ('' = 수동 입력, broker.js 참조)
+    syncedAt: '',
+    ...overrides,
   };
 }
 
@@ -156,6 +163,12 @@ function migrateState(s) {
   if (s.holdingMemos === undefined || s.holdingMemos === null)
     s.holdingMemos = {};
   if (!Array.isArray(s.cashflows)) s.cashflows = [];
+  if (!Array.isArray(s.history)) s.history = [];
+  if (!s.collapsed) s.collapsed = {};
+  // 행 편집·삭제가 id 로 대상을 찾으므로 id 없는 항목이 있으면 엉뚱한 행까지 함께 지워진다
+  [...(s.holdings || []), ...s.history, ...s.cashflows].forEach((x) => {
+    if (!x.id) x.id = uid();
+  });
   if (s.viewScope === undefined) s.viewScope = 'all';
   // 과거 스냅샷에 totalUSD 누락 보정
   if (s.history && s.usdKrwRate) {
