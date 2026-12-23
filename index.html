@@ -745,7 +745,7 @@
             </div>
           </div>
           <div class="backup-card">
-            <!-- ☁️ 자동 저장 안내 (Cloudflare KV — 인증·사용자 구분은 Access 로그인이 전담). #syncStatus 문구는 sync.js updateSyncIndicator 가 갱신한다. -->
+            <!-- ☁️ 자동 저장 안내 (서버 SQLite — 인증·사용자 구분은 Access 로그인이 전담). #syncStatus 문구는 sync.js updateSyncIndicator 가 갱신한다. -->
             <div id="syncBox">
               <div class="backup-actions">
                 <button class="btn primary" onclick="savePortfolio()">
@@ -800,7 +800,7 @@
           </div>
         </div>
 
-        <!-- 증권사 연결 — broker.js가 /api/broker-connections로 로그인 계정 귀속 KV에 저장한다 (portfolio와 동일 규약). -->
+        <!-- 증권사 연결 — broker.js가 /api/broker-connections로 로그인 계정에 귀속해 서버 DB에 저장한다 (portfolio와 동일 규약). -->
         <!-- 목록·입력 폼은 서버가 주는 provider 메타로 자동 생성되므로 증권사가 늘어도 이 HTML은 그대로다. -->
         <div class="section">
           <div class="section-header">

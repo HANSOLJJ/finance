@@ -537,7 +537,6 @@ function normLineOpts(rawMap) {
           },
         },
       },
-      annotation: undefined,
     },
     scales: {
       y: {
@@ -563,10 +562,9 @@ function normLineOpts(rawMap) {
 }
 
 // 도넛 차트 공통 옵션 빌더 (자산타입/통화노출 도넛이 공유).
-// useTooltip=false 는 '데이터 없음' placeholder(회색 1조각) 렌더 시 툴팁 차단용,
-// percentage=true 면 데이터 값을 비율(0~1)로 간주해 %만 표시 (합산 비중 계산 생략).
+// useTooltip=false 는 '데이터 없음' placeholder(회색 1조각) 렌더 시 툴팁 차단용.
 // 기본 툴팁은 KRW 축약 금액(fmtKRWshort) + 전체 대비 비중 % 를 함께 보여준다.
-function doughnutOpts(useTooltip = true, percentage = false) {
+function doughnutOpts(useTooltip = true) {
   return {
     responsive: true,
     maintainAspectRatio: false,
@@ -580,9 +578,6 @@ function doughnutOpts(useTooltip = true, percentage = false) {
         ? {
             callbacks: {
               label: (ctx) => {
-                if (percentage) {
-                  return ctx.label + ': ' + (ctx.parsed * 100).toFixed(1) + '%';
-                }
                 const total = ctx.dataset.data.reduce((a, b) => a + b, 0);
                 const pct = total ? ((ctx.parsed / total) * 100).toFixed(1) : 0;
                 return (
@@ -620,34 +615,6 @@ function barOpts() {
       },
       y: {
         ticks: { font: { size: 11 } },
-        grid: { display: false },
-      },
-    },
-  };
-}
-
-// KRW 기준 일반 라인 차트 공통 옵션 (Y축 원화 축약 표시) — USD/정규화 이력 차트는 별도 옵션 사용.
-// 현재 호출처 없음 (이력 차트가 KRW 기준이던 시절의 잔재). 새 KRW 라인 차트 추가 시 재사용 가능해 유지.
-function lineOpts() {
-  return {
-    responsive: true,
-    maintainAspectRatio: false,
-    plugins: {
-      legend: { position: 'top', labels: { boxWidth: 12, font: { size: 11 } } },
-      tooltip: {
-        callbacks: {
-          label: (ctx) => ctx.dataset.label + ': ' + fmtKRW(ctx.parsed.y),
-        },
-      },
-    },
-    scales: {
-      y: {
-        beginAtZero: false,
-        ticks: { callback: (v) => fmtKRWshort(v), font: { size: 10 } },
-        grid: { color: cssVar('--border', '#f1f5f9') },
-      },
-      x: {
-        ticks: { font: { size: 10 } },
         grid: { display: false },
       },
     },

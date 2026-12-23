@@ -1,7 +1,7 @@
 // ============================================================================
 // 상태(state) 관리 — 기본값·마이그레이션·메모 헬퍼.
 // 앱의 유일한 데이터 원천인 전역 `state` 객체를 이 파일에서 만들고 소유한다.
-// 영속화는 서버(KV) 단일 소스 — 부트 로드는 main.js bootstrap(), 자동 저장 예약은
+// 영속화는 서버(SQLite) 단일 소스 — 부트 로드는 main.js bootstrap(), 자동 저장 예약은
 // sync.js scheduleServerSave() 가 담당하며 localStorage 는 더 이상 쓰지 않는다.
 // 주요 필드 구조 (defaultState() 참고).
 //  - holdings: 보유 자산 행 배열 (id/category/name/quantity/price/exposure 등).
@@ -29,7 +29,7 @@ function defaultState() {
     cryptoExchange: 'bithumb', // 'bithumb' | 'upbit' | 'coingecko'
     usCpiAnnual: 0.035, // 미국 CPI 연율 (인플레이션 기준선용, default 3.5%)
     lastBackupAt: '', // 마지막 JSON 백업 시점
-    lastServerSaveAt: '', // 마지막 서버(KV) 저장 시점
+    lastServerSaveAt: '', // 마지막 서버 저장 시점
     activeTab: 'dashboard', // 마지막 활성 탭
     historyChartMode: 'normalized', // 'absolute' | 'normalized' (이력 차트 표시 모드) — 기본: 정규화
     holdingMemos: {}, // { [normalizedName]: memoText } - 종목명 기준 멀티라인 메모 (자산 입력의 짧은 라벨 memo와 별개)
@@ -66,14 +66,14 @@ function newHolding(category, overrides = {}) {
   };
 }
 
-// 전역 단일 상태 객체 — 빈 기본값으로 시작하고 main.js bootstrap()이 서버(KV)
+// 전역 단일 상태 객체 — 빈 기본값으로 시작하고 main.js bootstrap()이 서버
 // 데이터로 통째로 재할당한다 (재할당 때문에 let 선언). 서버 단일 소스 구조라
 // 이 기기(localStorage)에는 저장본을 두지 않는다.
 let state = defaultState();
 
 // 구버전 저장 데이터를 현재 스키마로 보정 — 카테고리/통화노출 rename,
 // 신규 필드 기본값 채우기, 목표비중 키 보정, 과거 스냅샷 USD 누락 보정.
-// 앱 스키마는 계속 진화하는데 사용자 기기·서버 KV에는 과거 버전 데이터가
+// 앱 스키마는 계속 진화하는데 서버 저장본과 백업 파일에는 과거 버전 데이터가
 // 남아 있으므로, 로드 경로(loadState·bootstrap 서버 로드·JSON 가져오기)마다
 // 이 함수를 통과시켜야 undefined 필드로 인한 렌더/계산 오류를 막을 수 있다.
 // 인자 s 를 제자리(in-place)에서 수정한 뒤 그대로 반환한다.
@@ -187,7 +187,7 @@ function migrateState(s) {
 }
 
 // 상태 변경을 영속화하는 유일한 진입점 — 모든 편집 핸들러가 수정 직후 호출한다.
-// localStorage 대신 서버(KV) 자동 저장을 예약한다(sync.js scheduleServerSave —
+// 서버 자동 저장을 예약한다(sync.js scheduleServerSave —
 // 마지막 변경 후 잠시 조용해지면 업로드 1회로 묶는 디바운스). 변경이 없으면
 // 이 함수가 불릴 일이 없으므로 불필요한 통신도 발생하지 않는다.
 // scheduleServerSave 는 로드 순서상 뒤(sync.js)에 정의되지만 호출 시점엔 존재한다.

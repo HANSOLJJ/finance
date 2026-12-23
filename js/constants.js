@@ -2,7 +2,7 @@
 // 카테고리·자산타입·색상·목표 비중 등 앱 전역 상수 정의.
 // 자산 입력 테이블의 섹션 구성(CATEGORIES), 집계·차트의 3개 축(카테고리/자산타입/
 // 통화노출)과 축별 색상·CSS 클래스, 리밸런싱 기본 목표 비중, 신규 행 기본값,
-// localStorage 저장 키(STORAGE_KEY), 로컬 시간대 날짜 헬퍼(localDateStr)를 담는다.
+// 구 체제 잔재 청소용 localStorage 키(STORAGE_KEY), 로컬 시간대 날짜 헬퍼(localDateStr)를 담는다.
 // 로드 순서 constants→state→calc→render→charts→data-io→fetch→sync→broker→main 의
 // 첫 번째 파일 — 다른 js 파일에 의존하지 않으며, 이후 모든 파일이 여기 정의된
 // 전역 const 를 스크립트 전역 스코프로 직접 참조한다 (모듈/export 없음).
@@ -157,21 +157,6 @@ ASSET_TYPE_COLORS['현금($)'] = '#2dd4bf';
 // 자산 입력 테이블의 부채 행 뱃지 색상 조회에만 쓰인다.
 ASSET_TYPE_COLORS['부채'] = '#dc2626';
 ASSET_TYPE_CLS['부채'] = 'asset-debt';
-
-// 카테고리별 차트 색상 팔레트.
-// 현재 다른 파일에서 참조하는 곳이 없는 예비 팔레트 — 차트는 자산타입/통화노출
-// 축 색상(ASSET_TYPE_COLORS/EXPOSURE_COLORS)을 사용한다.
-const CATEGORY_COLORS = {
-  현금: '#16a34a',
-  국내주식: '#2563eb',
-  해외주식: '#0ea5e9',
-  암호화폐: '#f59e0b',
-  연금저축펀드: '#94a3b8',
-  퇴직연금: '#6366f1',
-  ISA: '#f97316',
-  금: '#eab308',
-  부동산: '#7c3aed',
-};
 
 // 통화노출 축 — 원화 / 달러(노출) / 달러헤지(금·실물).
 // 금은 달러 자체 노출과 다른 role (달러 약세시 오히려 상승) → 별도 분리.

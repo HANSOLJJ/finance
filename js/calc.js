@@ -358,19 +358,13 @@ function scopedAssetTypeTotal(type) {
     .filter((h) => assetTypeOf(h) === type)
     .reduce((sum, h) => sum + holdingValue(h), 0);
 }
-// View Scope를 적용한 카테고리별 KRW 합계. 스코프를 반영해야 하는 차트·표에서 사용한다.
-function scopedCategoryTotal(cat) {
-  return scopedHoldings()
-    .filter((h) => h.category === cat)
-    .reduce((sum, h) => sum + holdingValue(h), 0);
-}
 // 현재 뷰가 '유동만' 모드인지 여부. 렌더 쪽에서 안내 문구·목표 비중 해석을 분기할 때 쓴다.
 function isLiquidScope() {
   return (state.viewScope || 'all') === 'liquid';
 }
 
 // 스코프 토글 버튼 클릭 핸들러. 잘못된 값은 'all'로 정규화한 뒤
-// state 저장(localStorage) → 대시보드·분석 두 탭의 토글 UI 동기화 → 전체 재렌더 순으로 반영한다.
+// 저장 예약(saveState) → 대시보드·분석 두 탭의 토글 UI 동기화 → 전체 재렌더 순으로 반영한다.
 function setViewScope(scope) {
   if (scope !== 'all' && scope !== 'liquid') scope = 'all';
   state.viewScope = scope;
