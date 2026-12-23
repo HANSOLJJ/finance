@@ -5,7 +5,10 @@
 // 미리보기 모달에서 확인 → [적용] 시 반영. 설정 탭의 🔑 API 키 카드도 담당.
 // [소유권 규칙] 동기화가 만든 행에는 h.source(소스 id, 예수금은 '<id>:cash')가
 // 찍히고, 삭제는 그 마커 행만 대상 — 수동 입력 행은 절대 지우지 않는다.
-// 수량·평단·현재가만 덮고 이름/계좌/노출/타입/유동성/메모는 보존한다.
+// 다른 소스의 마커가 찍힌 행은 같은 종목이라도 건드리지 않는다. 수동 행과, 연결이 삭제돼
+// 주인이 없어진 행만 이어받는다.
+// 수량·평단·현재가만 덮고 이름/계좌/노출/타입/유동성/메모는 보존한다. 단 설정에서 계좌의
+// 카테고리를 바꾸면 행도 새 카테고리로 옮기고, 카테고리가 정하는 타입/유동성은 새 기본값을 따른다.
 // [안전 규칙] 실패한 소스(ok:false)는 diff 에서 통째로 스킵 — 특히 삭제 판정을
 // 하지 않는다 (증권사 장애가 "전량 매도"로 오판되는 사고 방지).
 // 로드 순서 constants→state→calc→render→charts→data-io→fetch→sync→broker→main 중
@@ -60,9 +63,9 @@ function _bkFields(category) {
 // holdings(현 state)와 서버 정규화 응답(sources)을 비교해 적용 목록을 만든다.
 // 반환: { updates, adds, removes, cashChanges, skippedDust, failedSources }
 //  - updates: { row, source, changes: [{field,label,from,to}], set: {필드:새값(문자열)} }
-//  - adds: { source, newRow(id 없이 — 적용 시 uid 부여) }
+//  - adds: { source, newRow }
 //  - removes: { row, source } — h.source === 소스 id 인 행만
-//  - cashChanges: { source, row|null, amount, usd, newRow? }
+//  - cashChanges: { source, row|null, from, to, usd, set | newRow }
 function computeBrokerDiff(holdings, sources) {
   const updates = [],
     adds = [],
@@ -70,27 +73,39 @@ function computeBrokerDiff(holdings, sources) {
     cashChanges = [],
     skippedDust = [];
   const failedSources = sources.filter((s) => !s.ok);
+  const now = new Date().toISOString();
+
+  // 주인 없는 마커 — 응답에 그 소스가 없다(연결이나 계좌가 삭제됨). 연결 전체가 실패하면 서버가
+  // 계좌별 id 대신 '<connId>:?' 하나만 주므로, 그 연결의 행은 주인이 있는 것으로 본다.
+  const liveIds = new Set(sources.map((s) => s.id));
+  const isOrphan = (id) =>
+    !!id && !liveIds.has(id) && !liveIds.has(`${id.split(':')[0]}:?`);
+  const consumed = new Set();
+  // 카테고리를 옮길 때 함께 바뀌는 필드 (통화노출은 종목의 성격이라 그대로 둔다)
+  const moveTo = (category, assetType) => ({
+    category,
+    assetType: CATEGORY_MAP[category]?.assetTypeFixed || assetType,
+    liquidity: DEFAULT_LIQUIDITY_BY_CAT[category] || 'liquid',
+  });
 
   for (const source of sources) {
     if (!source.ok) continue; // 실패 소스는 통째 스킵 — 삭제 오판 방지 (최우선 안전 규칙)
     const cat = source.category;
     const f = _bkFields(cat);
-    const rows = holdings.filter(
-      (h) => h.category === cat && h.source !== `${source.id}:cash`,
+    const owned = holdings.filter((h) => h.source === source.id);
+    const adoptable = holdings.filter(
+      (h) =>
+        h.category === cat &&
+        (!h.source || (!h.source.endsWith(':cash') && isOrphan(h.source))),
     );
-    const consumed = new Set();
 
     for (const item of source.holdings) {
       const key = String(item.symbol || '').toUpperCase();
       if (!key) continue;
       // dust — 기존 행에 매칭되면 무조건 포함, 신규 후보만 걸러낸다
-      const matched =
-        rows.find(
-          (r) =>
-            !consumed.has(r.id) &&
-            r.source === source.id &&
-            _bkKey(cat, r) === key,
-        ) || rows.find((r) => !consumed.has(r.id) && _bkKey(cat, r) === key);
+      const isMatch = (r) =>
+        !consumed.has(r.id) && _bkKey(r.category, r) === key;
+      const matched = owned.find(isMatch) || adoptable.find(isMatch);
       const unitPrice = Math.max(item.avgPrice || 0, item.price || 0);
       const dustLimit =
         item.currency === 'USD' ? BROKER_DUST_USD : BROKER_DUST_KRW;
@@ -105,7 +120,11 @@ function computeBrokerDiff(holdings, sources) {
       if (matched) {
         consumed.add(matched.id);
         const changes = [];
-        const set = { source: source.id, syncedAt: new Date().toISOString() };
+        const set = { source: source.id, syncedAt: now };
+        if (matched.category !== cat) {
+          changes.push({ label: '분류', from: matched.category, to: cat });
+          Object.assign(set, moveTo(cat, matched.assetType));
+        }
         if (!_bkSameNum(num(matched.quantity), item.quantity)) {
           changes.push({
             label: '수량',
@@ -132,7 +151,7 @@ function computeBrokerDiff(holdings, sources) {
             unit: f.unit,
           });
           set[f.price] = String(item.price);
-          set.lastFetched = new Date().toISOString();
+          set.lastFetched = now;
         }
         if (changes.length)
           updates.push({ row: matched, source, changes, set });
@@ -141,26 +160,15 @@ function computeBrokerDiff(holdings, sources) {
         // 신규 행 — 노출/타입/유동성은 카테고리 기본값(constants.js), 계좌는 소스 라벨.
         // 국내 신규 ticker 는 6자리 코드(시세 갱신이 .KS 자동 부착 — 코스닥 ETF 한계는 수용),
         // 암호화폐는 symbol 만 채운다(ticker=CoinGecko id 는 알 수 없음 — 코인게코 모드 한계).
-        const newRow = {
-          category: cat,
+        const newRow = newHolding(cat, {
           name: item.name || key,
           account: source.label,
           ticker: cat === '암호화폐' ? '' : item.symbol,
           symbol: item.symbol,
           quantity: String(item.quantity),
-          price: '',
-          priceUSD: '',
-          avgPrice: '',
-          avgPriceUSD: '',
-          exposure: DEFAULT_EXPOSURE_BY_CAT[cat] || '원화',
-          memo: '',
-          assetType:
-            (CATEGORY_MAP[cat] && CATEGORY_MAP[cat].assetTypeFixed) || '주식',
-          liquidity: DEFAULT_LIQUIDITY_BY_CAT[cat] || 'liquid',
-          lastFetched: '',
           source: source.id,
-          syncedAt: new Date().toISOString(),
-        };
+          syncedAt: now,
+        });
         newRow[f.avg] = String(item.avgPrice || '');
         if (item.price > 0) newRow[f.price] = String(item.price);
         adds.push({ source, newRow });
@@ -168,56 +176,60 @@ function computeBrokerDiff(holdings, sources) {
     }
 
     // 삭제 판정 — 이 소스가 만든 행(마커 일치)인데 이번 응답에 없는 것 = 전량 매도
-    for (const r of rows) {
-      if (r.source === source.id && !consumed.has(r.id))
-        removes.push({ row: r, source });
+    for (const r of owned) {
+      if (!consumed.has(r.id)) removes.push({ row: r, source });
     }
 
     // 예수금 — 마커 행(<id>:cash)을 계좌 섹션 안에 생성·관리 (배치는 _bkCashPlan 참조)
     if (source.cash) {
       const place = _bkCashPlan(source);
+      const cashId = `${source.id}:cash`;
+      // ⚠️ kw-us(해외주식 섹션)는 isUSD 카테고리라 priceUSD 에 USD 금액을 넣어야
+      // 수량1 × priceUSD × 환율로 환산된다. KRW 계열은 price 에 금액.
+      const field = place.usd ? 'priceUSD' : 'price';
       const cashRow =
-        holdings.find((h) => h.source === `${source.id}:cash`) || null;
+        holdings.find((h) => h.source === cashId) ||
+        holdings.find(
+          (h) =>
+            !consumed.has(h.id) &&
+            h.category === place.category &&
+            h.source?.endsWith(':cash') &&
+            isOrphan(h.source.slice(0, -':cash'.length)) &&
+            num(h[field]) > 0,
+        ) ||
+        null;
       const amount = source.cash.amount;
-      const cur = cashRow
-        ? num(place.usd ? cashRow.priceUSD : cashRow.price)
-        : null;
+      const cur = cashRow ? num(cashRow[field]) : null;
       const dustLimit = place.usd ? BROKER_DUST_USD : BROKER_DUST_KRW;
       if (cashRow) {
-        if (!_bkSameNum(cur, amount))
+        consumed.add(cashRow.id);
+        const moved = cashRow.category !== place.category;
+        if (!_bkSameNum(cur, amount) || moved)
           cashChanges.push({
             source,
             row: cashRow,
             from: cur,
             to: amount,
             usd: place.usd,
+            set: {
+              [field]: String(amount),
+              source: cashId,
+              syncedAt: now,
+              ...(moved ? moveTo(place.category, '현금') : {}),
+            },
           });
       } else if (amount >= dustLimit) {
-        const cashCat = CATEGORY_MAP[place.category] || {};
-        const newRow = {
-          category: place.category,
+        const newRow = newHolding(place.category, {
           name: place.name,
           account: source.label,
-          ticker: '',
-          symbol: '',
           quantity: '1',
-          price: '',
-          priceUSD: '',
-          avgPrice: '',
-          avgPriceUSD: '',
+          [field]: String(amount),
           exposure: place.usd ? '달러(노출)' : '원화',
-          memo: '',
           // 예수금은 성격상 현금 — hasTicker 카테고리(연금·ISA 등)에서도 자산타입을 '현금'으로
-          assetType: cashCat.assetTypeFixed || '현금',
-          liquidity: DEFAULT_LIQUIDITY_BY_CAT[place.category] || 'liquid',
-          lastFetched: '',
-          source: `${source.id}:cash`,
-          syncedAt: new Date().toISOString(),
-        };
-        // ⚠️ kw-us(해외주식 섹션)는 isUSD 카테고리라 priceUSD 에 USD 금액을 넣어야
-        // 수량1 × priceUSD × 환율로 환산된다. KRW 계열은 price 에 금액.
-        if (place.usd) newRow.priceUSD = String(amount);
-        else newRow.price = String(amount);
+          assetType: CATEGORY_MAP[place.category]?.assetTypeFixed || '현금',
+          source: cashId,
+          syncedAt: now,
+        });
         cashChanges.push({
           source,
           row: null,
@@ -235,9 +247,10 @@ function computeBrokerDiff(holdings, sources) {
 
 // ==================== 미리보기 모달 ====================
 
-// 금액 표시 헬퍼 — USD 는 $ 소수 2자리, KRW 는 콤마 정수.
+// 금액 표시 헬퍼 — USD 는 $ 소수 2자리, KRW 는 콤마 정수. 분류 이름 같은 문자열은 그대로 보여준다.
 function _bkFmt(v, usd) {
   if (v === null || v === undefined) return '—';
+  if (typeof v === 'string') return escapeHtml(v);
   return usd
     ? '$' + Number(v).toLocaleString('en-US', { maximumFractionDigits: 2 })
     : Number(v).toLocaleString('ko-KR', { maximumFractionDigits: 8 });
@@ -403,9 +416,7 @@ async function openBrokerSyncModal(debugResponse) {
     );
     (async () => {
       for (const a of refreshables) {
-        const h = state.holdings.find(
-          (x) => x.source === a.source.id && x.symbol === a.newRow.symbol,
-        );
+        const h = state.holdings.find((x) => x.id === a.newRow.id);
         if (!h) continue;
         try {
           await refreshHolding(h.id);
@@ -422,18 +433,13 @@ async function openBrokerSyncModal(debugResponse) {
 // 저장은 saveState()(디바운스) + flushServerSave()(즉시 확정 — 복원과 같은 관례).
 function applyBrokerDiff(diff) {
   for (const u of diff.updates) Object.assign(u.row, u.set);
-  for (const a of diff.adds) state.holdings.push({ id: uid(), ...a.newRow });
+  for (const a of diff.adds) state.holdings.push(a.newRow);
   const removeIds = new Set(diff.removes.map((r) => r.row.id));
   if (removeIds.size)
     state.holdings = state.holdings.filter((h) => !removeIds.has(h.id));
   for (const c of diff.cashChanges) {
-    if (c.row) {
-      if (c.usd) c.row.priceUSD = String(c.to);
-      else c.row.price = String(c.to);
-      c.row.syncedAt = new Date().toISOString();
-    } else {
-      state.holdings.push({ id: uid(), ...c.newRow });
-    }
+    if (c.row) Object.assign(c.row, c.set);
+    else state.holdings.push(c.newRow);
   }
   saveState();
   flushServerSave();
@@ -448,16 +454,21 @@ function applyBrokerDiff(diff) {
 let _bkConns = []; // 현재 연결 목록 (자격증명은 마스킹된 상태)
 let _bkProviders = {}; // provider 메타 (서버 제공)
 
+// 서버에서 연결 목록과 provider 메타를 다시 받는다. 실패하면 throw.
+async function loadBrokerConnections() {
+  const res = await fetch('/api/broker-connections', { cache: 'no-store' });
+  const data = await res.json();
+  if (!res.ok || !data.ok) throw new Error(`HTTP ${res.status}`);
+  _bkConns = data.connections || [];
+  _bkProviders = data.providers || {};
+}
+
 // 설정 탭 연결 목록 렌더 — main.js boot() 와 저장/삭제 후에 호출된다.
 async function refreshBrokerConnections() {
   const box = document.getElementById('brokerConnList');
   if (!box) return;
   try {
-    const res = await fetch('/api/broker-connections', { cache: 'no-store' });
-    const data = await res.json();
-    if (!res.ok || !data.ok) throw new Error(`HTTP ${res.status}`);
-    _bkConns = data.connections || [];
-    _bkProviders = data.providers || {};
+    await loadBrokerConnections();
   } catch {
     box.innerHTML =
       '<div class="backup-desc">연결 상태를 확인할 수 없습니다 (서버 연결 필요)</div>';
@@ -711,6 +722,7 @@ function openBrokerConnModal(connId) {
   });
 
   // 저장 — 전체 연결 배열을 보낸다. 다른 연결의 creds 는 빈 객체로 보내 기존 값이 유지되게.
+  // 서버는 배열에 없는 연결을 삭제하므로, 다른 기기에서 추가한 연결이 지워지지 않게 직전에 목록을 다시 받는다.
   document.getElementById('bkConnSave').onclick = async () => {
     const pid = document.getElementById('bkConnProvider').value;
     const p = _bkProviders[pid];
@@ -725,17 +737,18 @@ function openBrokerConnModal(connId) {
       showMsg('각 계좌의 카테고리를 선택하세요', true);
       return;
     }
-    const next = _bkConns
-      .filter((c) => c.id !== entry.id)
-      .map((c) => ({
-        id: c.id,
-        provider: c.provider,
-        label: c.label,
-        creds: {},
-        accounts: c.accounts,
-      }));
-    next.push(entry);
     try {
+      await loadBrokerConnections();
+      const next = _bkConns
+        .filter((c) => c.id !== entry.id)
+        .map((c) => ({
+          id: c.id,
+          provider: c.provider,
+          label: c.label,
+          creds: {},
+          accounts: c.accounts,
+        }));
+      next.push(entry);
       const res = await fetch('/api/broker-connections', {
         method: 'PUT',
         body: JSON.stringify({ connections: next }),
