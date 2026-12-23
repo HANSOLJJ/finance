@@ -135,8 +135,9 @@ function fmtSignedPct(p) {
 
 // ==================== 렌더링 ====================
 // 전체 화면 재렌더 총괄 — 상태 저장 후 KPI/입력테이블/목표/리밸런싱/세후/이력/설정/차트를 순서대로 갱신.
-// 부수효과 — saveState()로 localStorage 저장이 항상 동반되므로 "state 변경 후 render()" 한 줄이면
+// 부수효과 — saveState()로 서버 저장 예약이 항상 동반되므로 "state 변경 후 render()" 한 줄이면
 // 저장과 화면 반영이 동시에 끝난다. 마지막의 renderCharts()는 charts.js 소관.
+// 한 영역이 실패해도 나머지 영역은 그린다 — 차트 하나의 오류로 화면 전체가 멈추지 않게.
 // 호출처 — main.js boot(), 필드 변경(onFieldChange), 행 추가/삭제, 시세 갱신(fetch.js),
 // JSON 가져오기/더미 생성(data-io.js) 등 데이터가 바뀌는 거의 모든 지점.
 // 입력 도중에는 포커스 유실을 피하려고 이 함수 대신 partialUpdate()를 쓴다.
@@ -144,17 +145,25 @@ function render() {
   // 진행 중인 debounce 큐가 있으면 취소 (어차피 전체 갱신할 거니까)
   _debouncedChartRefresh.cancel();
   saveState();
-  syncScopeToggleUI();
-  renderKPIs();
-  renderHoldings();
-  renderAssetTypeTargets();
-  renderExpTargets();
-  renderRebalancing();
-  renderRebalancingExposure();
-  renderTaxAnalysis();
-  renderHistory();
-  renderSettings();
-  renderCharts();
+  for (const step of [
+    syncScopeToggleUI,
+    renderKPIs,
+    renderHoldings,
+    renderAssetTypeTargets,
+    renderExpTargets,
+    renderRebalancing,
+    renderRebalancingExposure,
+    renderTaxAnalysis,
+    renderHistory,
+    renderSettings,
+    renderCharts,
+  ]) {
+    try {
+      step();
+    } catch (err) {
+      console.error(`[Render] ${step.name} 실패:`, err);
+    }
+  }
 }
 
 // ==================== 리밸런싱 카드 (대시보드) ====================
@@ -549,7 +558,7 @@ function renderTaxAnalysis() {
       <td class="m-keep"><span class="badge ${r.cls}">${r.category}</span> <span style="font-size:11px;color:var(--text-muted);margin-left:6px;">${r.rule.label}</span></td>
       <td class="right">${fmtKRW(r.value)}</td>
       <td class="right m-keep ${pnlCls}">${r.hasPnL ? pnlSign + fmtKRWshort(r.pnl) : '<span style="color:var(--text-muted)">평단가 미입력</span>'}</td>
-      <td class="right" style="color:var(--text-muted)">${r.rule.deduction > 0 ? fmtKRWshort(r.rule.deduction) : '—'}</td>
+      <td class="right" style="color:var(--text-muted)">${r.deduction > 0 ? fmtKRWshort(r.deduction) : '—'}</td>
       <td class="right">${r.taxableBase > 0 ? fmtKRWshort(r.taxableBase) : '<span style="color:var(--success)">0 (비과세)</span>'}</td>
       <td class="right m-keep" style="color:${r.tax > 0 ? 'var(--danger)' : 'var(--text-muted)'}">${r.tax > 0 ? fmtKRW(r.tax) : '—'}</td>
       <td class="right m-keep" style="font-weight:600">${fmtKRW(r.afterTax)}</td>
@@ -757,6 +766,42 @@ function renderInflationKPI() {
   `;
 }
 
+// 카테고리 섹션 헤더의 보유 수·합계·비중을 채운다. 한 행의 금액이 바뀌면 총자산이 달라져
+// 다른 카테고리의 비중도 함께 바뀌므로 항상 모든 섹션을 갱신한다.
+function updateCategoryHeaders() {
+  const grand = grandTotal();
+  document.querySelectorAll('.cat-section').forEach((sect) => {
+    const key = sect.dataset.cat;
+    const total = categoryTotal(key);
+    const set = (cls, text) => {
+      const el = sect.querySelector('.cat-header ' + cls);
+      if (el) el.textContent = text;
+    };
+    const count = state.holdings.filter(
+      (h) => h.category === key && holdingValue(h) > 0,
+    ).length;
+    set('.count', `${count}개 보유`);
+    set('.total', fmtKRW(total));
+    set('.total-usd', fmtUSD(categoryTotalUSD(key)));
+    set(
+      '.total-pct',
+      grand > 0 ? `(${((total / grand) * 100).toFixed(1)}%)` : '',
+    );
+  });
+}
+
+// 행의 평가금액 칸 문구. 원화 금액을 직접 입력하는 행은 입력칸이 곧 평가금액이라 비워 둔다.
+function rowValueText(h) {
+  const typedKRW =
+    CATEGORY_MAP[h.category]?.amountOnly && h.exposure !== '달러(노출)';
+  return typedKRW ? '' : fmtKRW(holdingValue(h));
+}
+// 달러로 입력하는 칸 아래에 병기하는 원화 환산액.
+function rowKrwText(h) {
+  const usd = num(CATEGORY_MAP[h.category]?.amountOnly ? h.price : h.priceUSD);
+  return usd > 0 ? fmtKRW(usd * num(state.usdKrwRate)) : '—';
+}
+
 // 자산 입력 테이블 전체 렌더 — 카테고리 섹션별 헤더/행/추가버튼을 새로 만들고 이벤트를 다시 바인딩.
 // 이 파일에서 가장 큰 함수. #holdingsContainer를 통째로 비우고 constants.js의 CATEGORIES 순서대로
 // 섹션을 재구성하므로, 입력 중에 부르면 포커스가 날아간다(그래서 입력 중엔 partialUpdate 사용).
@@ -772,12 +817,11 @@ function renderHoldings() {
     const sect = document.createElement('div');
     sect.className =
       'cat-section' + (state.collapsed[c.key] ? ' collapsed' : '');
+    sect.dataset.cat = c.key;
 
     // 섹션 헤더 — 카테고리 배지·보유 수·합계(KRW, USD 카테고리는 USD 병기)·전체대비 %.
+    // 숫자는 비워 두고 마지막에 updateCategoryHeaders()가 채운다.
     // 헤더 클릭으로 접기/펼치기 토글. 암호화폐는 시세 출처 드롭다운, 금은 시세 갱신 버튼이 추가로 붙는다.
-    const total = categoryTotal(c.key);
-    const grand = grandTotal();
-    const pctOfGrand = grand > 0 ? (total / grand) * 100 : 0;
     const header = document.createElement('div');
     header.className = 'cat-header';
     const exchangeSelector = c.isCrypto
@@ -801,16 +845,14 @@ function renderHoldings() {
     header.innerHTML = `
       <div class="left">
         <span class="badge ${c.cls}">${c.key}</span>
-        <span style="color:var(--text-muted);font-size:12px;">
-          ${state.holdings.filter((h) => h.category === c.key && holdingValue(h) > 0).length}개 보유
-        </span>
+        <span class="count" style="color:var(--text-muted);font-size:12px;"></span>
         ${exchangeSelector}
         ${goldRefreshBtn}
       </div>
       <div style="display:flex;align-items:center;gap:12px;">
-        ${c.isUSD ? `<span style="font-size:12px;color:var(--c-usd);font-weight:500;font-variant-numeric:tabular-nums;">${fmtUSD(categoryTotalUSD(c.key))}</span>` : ''}
-        <span class="total">${fmtKRW(total)}</span>
-        <span class="total-pct" style="font-size:12px;color:var(--text-muted);font-variant-numeric:tabular-nums;">${grand > 0 ? '(' + pctOfGrand.toFixed(1) + '%)' : ''}</span>
+        ${c.isUSD ? `<span class="total-usd" style="font-size:12px;color:var(--c-usd);font-weight:500;font-variant-numeric:tabular-nums;"></span>` : ''}
+        <span class="total"></span>
+        <span class="total-pct" style="font-size:12px;color:var(--text-muted);font-variant-numeric:tabular-nums;"></span>
         <span class="arrow"></span>
       </div>
     `;
@@ -936,13 +978,13 @@ function renderHoldings() {
         const exposureSelect = `<select class="inp center" data-field="exposure" data-id="${h.id}">
         ${EXPOSURES.map((e) => `<option value="${e}" ${e === h.exposure ? 'selected' : ''}>${e}</option>`).join('')}
       </select>`;
-        // 종목 메모(멀티라인) 인디케이터 — 이름이 있을 때만 동작.
+        // 종목 메모(멀티라인) 인디케이터 — 이름이 있을 때만 동작 (클릭 시점의 이름으로 판단).
         // h.memo(짧은 라벨, 현재 행 한정)와 별개로 종목명 기준으로 공유되는 longMemo.
         const longMemo = h.name ? getHoldingMemo(h.name) : '';
-        const longMemoBtn = `<button class="memo-dot ${longMemo ? 'has-memo' : ''}" ${h.name ? `data-holding-memo="${escapeHtml(h.name)}"` : ''} data-memo="${escapeHtml(longMemo)}" title="${h.name ? (longMemo ? '종목 메모 보기/편집' : '종목 메모 추가') : '먼저 종목명을 입력하세요'}" ${h.name ? '' : 'disabled'}>${longMemo ? '📝' : '＋'}</button>`;
+        const longMemoBtn = `<button class="memo-dot ${longMemo ? 'has-memo' : ''}" data-holding-memo="${h.id}" data-memo="${escapeHtml(longMemo)}" title="${longMemo ? '종목 메모 보기/편집' : '종목 메모 추가'}">${longMemo ? '📝' : '＋'}</button>`;
         // 메모 컬럼: long memo 있으면 첫 줄 미리보기(클릭=모달), 없으면 기존 짧은 라벨 input
         const memoBody = longMemo
-          ? `<div class="memo-preview" ${h.name ? `data-holding-memo="${escapeHtml(h.name)}"` : ''} title="클릭해서 보기/편집">${escapeHtml(memoFirstLine(longMemo, 30))}${longMemo.split(/\r?\n/).length > 1 ? ' ...' : ''}</div>`
+          ? `<div class="memo-preview" data-holding-memo="${h.id}" title="클릭해서 보기/편집">${escapeHtml(memoFirstLine(longMemo, 30))}${longMemo.split(/\r?\n/).length > 1 ? ' ...' : ''}</div>`
           : `<input class="inp" placeholder="—" value="${escapeHtml(h.memo)}" data-field="memo" data-id="${h.id}" />`;
         const memoInput = `<div class="memo-cell">${memoBody}${longMemoBtn}</div>`;
         const deleteBtn = `<button class="icon-btn" data-delete="${h.id}" title="삭제">×</button>`;
@@ -967,14 +1009,14 @@ function renderHoldings() {
           // isUSD 카테고리는 현재가·평단가를 USD로 받고 KRW 환산액을 병기한다.
           const priceCell = c.isUSD
             ? `<div class="dual-price">
-               <div class="usd">$<input class="" placeholder="0" value="${fmtNumInput(h.priceUSD)}" data-field="priceUSD" data-id="${h.id}" data-numeric="1" /></div>
-               <div class="krw">${num(h.priceUSD) > 0 ? fmtKRW(num(h.priceUSD) * num(state.usdKrwRate)) : '—'}</div>
+               <div class="usd">$<input class="" placeholder="0" value="${escapeHtml(fmtNumInput(h.priceUSD))}" data-field="priceUSD" data-id="${h.id}" data-numeric="1" /></div>
+               <div class="krw">${rowKrwText(h)}</div>
              </div>`
-            : `<input class="inp right" placeholder="0" value="${fmtNumInput(h.price)}" data-field="price" data-id="${h.id}" data-numeric="1" />`;
+            : `<input class="inp right" placeholder="0" value="${escapeHtml(fmtNumInput(h.price))}" data-field="price" data-id="${h.id}" data-numeric="1" />`;
           // 평단가 셀: 해외주식은 USD, 그 외 KRW
           const avgPriceCell = c.isUSD
-            ? `<input class="inp right target" placeholder="$0" value="${fmtNumInput(h.avgPriceUSD)}" data-field="avgPriceUSD" data-id="${h.id}" data-numeric="1" title="매수 평단가 (USD). 비우면 손익 계산 안 함" />`
-            : `<input class="inp right target" placeholder="0" value="${fmtNumInput(h.avgPrice)}" data-field="avgPrice" data-id="${h.id}" data-numeric="1" title="매수 평단가. 비우면 손익 계산 안 함" />`;
+            ? `<input class="inp right target" placeholder="$0" value="${escapeHtml(fmtNumInput(h.avgPriceUSD))}" data-field="avgPriceUSD" data-id="${h.id}" data-numeric="1" title="매수 평단가 (USD). 비우면 손익 계산 안 함" />`
+            : `<input class="inp right target" placeholder="0" value="${escapeHtml(fmtNumInput(h.avgPrice))}" data-field="avgPrice" data-id="${h.id}" data-numeric="1" title="매수 평단가. 비우면 손익 계산 안 함" />`;
           const searchPlaceholder = c.isCrypto
             ? '비트코인, BTC 검색...'
             : c.isUSD
@@ -989,7 +1031,7 @@ function renderHoldings() {
             ${tickerInfo}
             <div class="search-dropdown" data-dropdown="${h.id}"></div>
           </div>
-          <input class="inp right" placeholder="0" value="${h.quantity}" data-field="quantity" data-id="${h.id}" />
+          <input class="inp right" placeholder="0" value="${escapeHtml(h.quantity)}" data-field="quantity" data-id="${h.id}" />
           ${avgPriceCell}
           ${priceCell}
           <div class="computed m-keep">${fmtKRW(holdingValue(h))}</div>
@@ -1007,11 +1049,10 @@ function renderHoldings() {
           const isDollarCash = h.exposure === '달러(노출)';
           const amountCell = isDollarCash
             ? `<div class="dual-price m-keep">
-               <div class="usd">$<input class="" placeholder="0" value="${fmtNumInput(h.price)}" data-field="price" data-id="${h.id}" data-numeric="1" data-amount-only="1" /></div>
-               <div class="krw">${num(h.price) > 0 ? fmtKRW(num(h.price) * num(state.usdKrwRate)) : '—'}</div>
+               <div class="usd">$<input class="" placeholder="0" value="${escapeHtml(fmtNumInput(h.price))}" data-field="price" data-id="${h.id}" data-numeric="1" data-amount-only="1" /></div>
+               <div class="krw">${rowKrwText(h)}</div>
              </div>`
-            : `<input class="inp right m-keep" placeholder="0" value="${fmtNumInput(h.price)}" data-field="price" data-id="${h.id}" data-numeric="1" data-amount-only="1" />`;
-          const computedDisplay = isDollarCash ? fmtKRW(holdingValue(h)) : '';
+            : `<input class="inp right m-keep" placeholder="0" value="${escapeHtml(fmtNumInput(h.price))}" data-field="price" data-id="${h.id}" data-numeric="1" data-amount-only="1" />`;
           const namePh =
             c.key === '부동산' ? '예: 잠실엘스 84A' : '예: 신한 CMA';
           // 부동산: 명칭이 col 1-2 spanning, account 입력 생략
@@ -1024,7 +1065,7 @@ function renderHoldings() {
           <div class="col-empty"></div>
           <div class="col-empty"></div>
           ${amountCell}
-          <div class="computed">${computedDisplay}</div>
+          <div class="computed">${rowValueText(h)}</div>
           <div class="pnl-cell zero m-keep">—</div>
           ${exposureSelect}
           ${chipCellWrap}
@@ -1035,13 +1076,13 @@ function renderHoldings() {
         } else {
           // === 일반형 (금) - 평단가 컬럼 추가 (g당 평단) ===
           // 수량은 그램(g), 시세·평단가는 원/g 단위. 검색 없이 명칭·보관처를 직접 입력한다.
-          const avgPriceCell = `<input class="inp right target" placeholder="0" value="${fmtNumInput(h.avgPrice)}" data-field="avgPrice" data-id="${h.id}" data-numeric="1" title="g당 매수 평단가. 비우면 손익 계산 안 함" />`;
+          const avgPriceCell = `<input class="inp right target" placeholder="0" value="${escapeHtml(fmtNumInput(h.avgPrice))}" data-field="avgPrice" data-id="${h.id}" data-numeric="1" title="g당 매수 평단가. 비우면 손익 계산 안 함" />`;
           row.innerHTML = `
           <input class="inp m-keep" placeholder="예: KRX 금현물 / 골드바" value="${escapeHtml(h.name)}" data-field="name" data-id="${h.id}" />
           <input class="inp" placeholder="한국투자증권/금고 등" value="${escapeHtml(h.account)}" data-field="account" data-id="${h.id}" />
-          <input class="inp right" placeholder="g" value="${h.quantity}" data-field="quantity" data-id="${h.id}" />
+          <input class="inp right" placeholder="g" value="${escapeHtml(h.quantity)}" data-field="quantity" data-id="${h.id}" />
           ${avgPriceCell}
-          <input class="inp right" placeholder="0" value="${fmtNumInput(h.price)}" data-field="price" data-id="${h.id}" data-numeric="1" />
+          <input class="inp right" placeholder="0" value="${escapeHtml(fmtNumInput(h.price))}" data-field="price" data-id="${h.id}" data-numeric="1" />
           <div class="computed m-keep">${fmtKRW(holdingValue(h))}</div>
           ${pnlCellHTML(h)}
           ${exposureSelect}
@@ -1071,12 +1112,14 @@ function renderHoldings() {
     container.appendChild(sect);
   });
 
+  updateCategoryHeaders();
+
   // 4단계 — 렌더가 끝난 뒤 data-* 속성 기준으로 이벤트를 일괄 바인딩.
-  // 필드 입력/변경 → onFieldChange, 숫자 필드는 포커스/블러 시 콤마 제거·복원 핸들러 추가.
+  // 필드 입력/변경 → onFieldChange (셀렉트는 두 이벤트가 연달아 오므로 change 만), 숫자 필드는 포커스/블러 시 콤마 제거·복원 핸들러 추가.
   container
     .querySelectorAll('input[data-field], select[data-field]')
     .forEach((el) => {
-      el.addEventListener('input', onFieldChange);
+      if (el.tagName === 'INPUT') el.addEventListener('input', onFieldChange);
       el.addEventListener('change', onFieldChange);
       if (el.getAttribute('data-numeric')) {
         el.addEventListener('blur', onNumericBlur);
@@ -1103,9 +1146,10 @@ function renderHoldings() {
     btn.addEventListener('click', (e) => {
       e.stopPropagation();
       e.preventDefault();
-      const name = btn.getAttribute('data-holding-memo');
-      if (!name) return;
-      openMemoModal('holding', name, name);
+      const id = btn.getAttribute('data-holding-memo');
+      const name = state.holdings.find((h) => h.id === id)?.name?.trim();
+      if (name) openMemoModal('holding', name, name);
+      else toast('먼저 종목명을 입력하세요');
     });
   });
   // 자산타입 순환 토글(레거시 칩 버튼용) — 현재 행 템플릿은 select를 쓰므로 사실상 매칭 대상이 없다.
@@ -1192,7 +1236,7 @@ function openHoldingEditModal(holdingId) {
   const numInput = (label, field, value, full) => `
     <label class="hold-edit-field${full ? ' full' : ''}">
       <span>${label}</span>
-      <input class="inp right" value="${fmtNumInput(value)}" data-field="${field}" data-id="${h.id}" data-numeric="1" placeholder="0" />
+      <input class="inp right" value="${escapeHtml(fmtNumInput(value))}" data-field="${field}" data-id="${h.id}" data-numeric="1" placeholder="0" />
     </label>`;
   const rawInput = (label, field, value) => `
     <label class="hold-edit-field">
@@ -1315,7 +1359,7 @@ function openHoldingEditModal(holdingId) {
   modal
     .querySelectorAll('input[data-field], select[data-field]')
     .forEach((el) => {
-      el.addEventListener('input', onFieldChange);
+      if (el.tagName === 'INPUT') el.addEventListener('input', onFieldChange);
       el.addEventListener('change', onFieldChange);
       if (el.getAttribute('data-numeric')) {
         el.addEventListener('blur', onNumericBlur);
@@ -1387,7 +1431,8 @@ function onNumericBlur(e) {
 // 보유 행 필드 변경 핸들러 — 필드 종류에 따라 전체 재렌더/부분 갱신을 선택.
 // data-id로 state.holdings에서 해당 항목을 찾아 값을 반영하고 즉시 saveState()로 저장.
 // exposure/assetType(select)은 차트 색·리밸런싱에 바로 영향 → 무조건 render().
-// 숫자 필드는 입력 중 포커스 유지를 위해 input 이벤트엔 partialUpdate만, blur(change) 시에만 전체 재렌더.
+// 숫자 필드는 항상 partialUpdate — 입력을 마칠 때(change) render()로 행을 새로 만들면
+// 그 순간 클릭한 버튼이나 Tab으로 옮겨 간 칸이 사라져 클릭과 포커스를 잃는다.
 // name/account/memo 같은 텍스트 필드는 저장만 하고 재렌더하지 않는다(입력 흐름 유지).
 function onFieldChange(e) {
   const id = e.target.getAttribute('data-id');
@@ -1404,21 +1449,18 @@ function onFieldChange(e) {
     return;
   }
 
-  // 숫자 입력(price, priceUSD, quantity, avgPrice, avgPriceUSD)은 input 이벤트마다 부분 갱신만
+  // 숫자 입력(price, priceUSD, quantity, avgPrice, avgPriceUSD)은 부분 갱신.
+  // 입력을 마치면 미뤄 둔 차트까지 바로 반영한다 (콤마 포맷은 onNumericBlur 담당).
   if (
     ['quantity', 'price', 'priceUSD', 'avgPrice', 'avgPriceUSD'].includes(field)
   ) {
-    if (e.type === 'change') {
-      // blur 시 전체 재렌더 → 콤마 포맷 적용
-      render();
-    } else {
-      partialUpdate(h);
-    }
+    partialUpdate(h);
+    if (e.type === 'change') _debouncedChartRefresh.flush();
   }
 }
 
 // 입력 중 부분 갱신 — 입력 행 DOM은 건드리지 않고(포커스 유지) KPI·계산 셀·합계만 갱신, 무거운 차트는 debounce.
-// onFieldChange의 숫자 필드 input 이벤트에서만 호출된다. 해당 행의 평가금액·P&L 셀과
+// onFieldChange의 숫자 필드에서만 호출된다. 해당 행의 평가금액·원화 환산·P&L 셀과
 // 카테고리 헤더 합계는 textContent/innerHTML 직접 교체, KPI·목표 테이블은 개별 render 함수 재호출.
 // 차트는 calc.js의 _debouncedChartRefresh(200ms)로 미뤄 타이핑마다 다시 그리는 비용을 줄인다.
 function partialUpdate(h) {
@@ -1426,11 +1468,13 @@ function partialUpdate(h) {
   // KPI, 합계, 차트, 목표 테이블만 갱신
   renderKPIs();
 
-  // 해당 행의 평가금액 셀 업데이트 (amount-only 카테고리는 셀이 없음)
+  // 해당 행의 평가금액·원화 환산 셀 업데이트
   const inputEl = document.querySelector(`input[data-id="${h.id}"]`);
   const row = inputEl?.closest('.row');
   const computedCell = row?.querySelector('.computed');
-  if (computedCell) computedCell.textContent = fmtKRW(holdingValue(h));
+  if (computedCell) computedCell.textContent = rowValueText(h);
+  const krwCell = row?.querySelector('.dual-price .krw');
+  if (krwCell) krwCell.textContent = rowKrwText(h);
 
   // P&L 셀 업데이트
   const pnlEl = row?.querySelector('.pnl-cell');
@@ -1448,20 +1492,7 @@ function partialUpdate(h) {
     }
   }
 
-  // 카테고리 헤더 합계 업데이트
-  const catSection = row?.closest('.cat-section');
-  if (catSection) {
-    const totalEl = catSection.querySelector('.cat-header .total');
-    if (totalEl) totalEl.textContent = fmtKRW(categoryTotal(h.category));
-    // 카테고리 헤더의 전체대비 % 도 갱신
-    const total = grandTotal();
-    const pctEl = catSection.querySelector('.cat-header .total-pct');
-    if (pctEl)
-      pctEl.textContent =
-        total > 0
-          ? '(' + ((categoryTotal(h.category) / total) * 100).toFixed(1) + '%)'
-          : '';
-  }
+  updateCategoryHeaders();
 
   // 가벼운 갱신은 즉시
   renderAssetTypeTargets();
@@ -1484,6 +1515,22 @@ function escapeHtml(s) {
         "'": '&#39;',
       })[m],
   );
+}
+
+// 목표 비중을 고친 뒤의 전체 재렌더. 표를 새로 만들면 Tab으로 옮겨 간 칸이 사라지므로,
+// 포커스 이동이 끝난 다음에 그리고 같은 칸을 찾아 포커스를 돌려준다.
+function renderAfterTargetChange() {
+  setTimeout(() => {
+    const { assetTarget, expTarget } = document.activeElement?.dataset ?? {};
+    render();
+    const el = assetTarget
+      ? document.querySelector(`[data-asset-target="${assetTarget}"]`)
+      : expTarget
+        ? document.querySelector(`[data-exp-target="${expTarget}"]`)
+        : null;
+    el?.focus();
+    el?.select();
+  }, 0);
 }
 
 // 자산타입별 목표 비중 테이블 렌더 — ASSET_TYPES 전체(부동산 포함)를 행으로, 목표는 % 인풋으로 편집.
@@ -1551,7 +1598,7 @@ function renderAssetTypeTargets() {
       // 자산타입 '금' ↔ 통화노출 '달러헤지' 자동 연동
       // 지금 달러헤지에 매핑되는 자산타입이 금뿐이라 값이 같아야 자연스러움
       if (t === '금') state.expTargets['달러헤지'] = v;
-      render();
+      renderAfterTargetChange();
     });
   });
 }
@@ -1618,7 +1665,7 @@ function renderExpTargets() {
       state.expTargets[exp] = v;
       // 통화노출 '달러헤지' ↔ 자산타입 '금' 자동 연동 (역방향)
       if (exp === '달러헤지') state.assetTypeTargets['금'] = v;
-      render();
+      renderAfterTargetChange();
     });
   });
 }
@@ -1670,24 +1717,20 @@ function renderHistory() {
   const baseM2Val = first.m2 || null;
   const baseFX = first.fxRate || null;
 
+  // 행마다 과거 스냅샷 전체를 훑으므로 날짜 해석은 한 번만 해 둔다.
+  const times = sorted.map((s) => Date.parse(s.date));
   // 지정 일수(targetDays) 전에 가장 가까운 과거 스냅샷 찾기 (±toleranceDays 허용).
   // 30일 변화율(기본)과 YoY(365일±60일) 계산에 재사용된다. 범위 내 스냅샷이 없으면 null.
-  function findClosestSnapshot(
-    currentDate,
-    currentIdx,
-    targetDays = 30,
-    toleranceDays = 10,
-  ) {
-    const currentDt = new Date(currentDate);
-    const targetDate = new Date(currentDt.getTime() - targetDays * 86400000);
+  function findClosestSnapshot(currentIdx, targetDays, toleranceDays) {
+    const current = times[currentIdx];
+    const target = current - targetDays * 86400000;
     let best = null,
       bestDiff = Infinity;
     for (let j = 0; j < currentIdx; j++) {
-      const snapDt = new Date(sorted[j].date);
-      const diffFromTarget = Math.abs((snapDt - targetDate) / 86400000);
+      const diffFromTarget = Math.abs((times[j] - target) / 86400000);
       if (diffFromTarget < bestDiff && diffFromTarget <= toleranceDays) {
         bestDiff = diffFromTarget;
-        const actualDaysAgo = Math.round((currentDt - snapDt) / 86400000);
+        const actualDaysAgo = Math.round((current - times[j]) / 86400000);
         best = { snap: sorted[j], actualDaysAgo };
       }
     }
@@ -1722,7 +1765,7 @@ function renderHistory() {
   sorted.forEach((s, i) => {
     const sUSD = s.totalUSD || 0;
     const prev = i > 0 ? sorted[i - 1] : null;
-    const close30 = i > 0 ? findClosestSnapshot(s.date, i, 30, 10) : null;
+    const close30 = i > 0 ? findClosestSnapshot(i, 30, 10) : null;
 
     // USD 자산 변화량 3종
     const prevUSD = prev?.totalUSD || null;
@@ -1763,7 +1806,7 @@ function renderHistory() {
     // 1순위: 스냅샷에 저장된 cpiYoYPct/m2YoYPct (BLS/FRED API에서 직접 가져온 값)
     //        → 사용자 이력 짧아도 정확
     // 2순위: 1년 전 스냅샷과 비교 (±60일 tolerance) → 1년 이상 이력 있을 때 fallback
-    const yoy = i > 0 ? findClosestSnapshot(s.date, i, 365, 60) : null;
+    const yoy = i > 0 ? findClosestSnapshot(i, 365, 60) : null;
     const cpiYoYPct =
       (s.cpiYoYPct ?? null) !== null
         ? s.cpiYoYPct
@@ -1835,11 +1878,11 @@ function renderHistory() {
       ${hasFlows ? `<td class="right">${flowCellContent}</td>` : ''}
       <td class="right" style="color:var(--danger)">${fmtUSD(cpiBaseline)}${cpiBaseline > 0 ? `<div class="${realDiffCPI > 0 ? 'mom-pos' : realDiffCPI < 0 ? 'mom-neg' : ''}" style="font-size:10px;font-weight:600" title="내 USD 자산의 CPI 기준선 대비 차이 — 양수면 인플레이션을 이긴 것">vs ${fmtSignedPct(realDiffCPI)}</div>` : ''}</td>
       <td class="right" style="color:#9333ea">${m2Baseline !== null ? fmtUSD(m2Baseline) : '—'}${realDiffM2 !== null ? `<div class="${realDiffM2 > 0 ? 'mom-pos' : realDiffM2 < 0 ? 'mom-neg' : ''}" style="font-size:10px;font-weight:600" title="내 USD 자산의 M2 기준선 대비 차이 — 양수면 통화확장 속도를 이긴 것">vs ${fmtSignedPct(realDiffM2)}</div>` : ''}</td>
-      <td class="right">${s.cpiIndex ? s.cpiIndex.toFixed(2) : '—'}${cpiCumPct !== null ? `<div style="font-size:10px;color:var(--danger);font-weight:500">${i === 0 ? '기준' : fmtSignedPct(cpiCumPct)}</div>` : s.cpiLabel ? `<div style="font-size:10px;color:var(--text-muted)">${s.cpiLabel}</div>` : ''}${cpiYoYPct !== null ? `<div style="font-size:10px;color:var(--danger);opacity:0.8" title="전년 대비 (뉴스에서 보는 인플레이션율). ${yoy ? yoy.actualDaysAgo + '일 전 스냅샷 사용' : ''}">YoY ${fmtSignedPct(cpiYoYPct)}</div>` : ''}</td>
-      <td class="right">${s.m2 ? s.m2.toFixed(0).replace(/\B(?=(\d{3})+(?!\d))/g, ',') : '—'}${m2CumPct !== null ? `<div style="font-size:10px;color:#9333ea;font-weight:500">${i === 0 ? '기준' : fmtSignedPct(m2CumPct)}</div>` : s.m2Label ? `<div style="font-size:10px;color:var(--text-muted)">${s.m2Label}</div>` : ''}${m2YoYPct !== null ? `<div style="font-size:10px;color:#9333ea;opacity:0.8" title="전년 대비 M2 통화공급 증가율">YoY ${fmtSignedPct(m2YoYPct)}</div>` : ''}</td>
+      <td class="right">${s.cpiIndex ? s.cpiIndex.toFixed(2) : '—'}${cpiCumPct !== null ? `<div style="font-size:10px;color:var(--danger);font-weight:500">${i === 0 ? '기준' : fmtSignedPct(cpiCumPct)}</div>` : s.cpiLabel ? `<div style="font-size:10px;color:var(--text-muted)">${escapeHtml(s.cpiLabel)}</div>` : ''}${cpiYoYPct !== null ? `<div style="font-size:10px;color:var(--danger);opacity:0.8" title="전년 대비 (뉴스에서 보는 인플레이션율). ${yoy ? yoy.actualDaysAgo + '일 전 스냅샷 사용' : ''}">YoY ${fmtSignedPct(cpiYoYPct)}</div>` : ''}</td>
+      <td class="right">${s.m2 ? s.m2.toFixed(0).replace(/\B(?=(\d{3})+(?!\d))/g, ',') : '—'}${m2CumPct !== null ? `<div style="font-size:10px;color:#9333ea;font-weight:500">${i === 0 ? '기준' : fmtSignedPct(m2CumPct)}</div>` : s.m2Label ? `<div style="font-size:10px;color:var(--text-muted)">${escapeHtml(s.m2Label)}</div>` : ''}${m2YoYPct !== null ? `<div style="font-size:10px;color:#9333ea;opacity:0.8" title="전년 대비 M2 통화공급 증가율">YoY ${fmtSignedPct(m2YoYPct)}</div>` : ''}</td>
       <td class="right">${fxCellContent}</td>
       ${hasBench ? `<td class="right">${spxCell}</td><td class="right">${ndxCell}</td>` : ''}
-      <td class="center"><button class="icon-btn" data-del-snap="${s.id}" title="삭제">×</button></td>
+      <td class="center"><button class="icon-btn" data-del-snap="${s.id}" data-snap-date="${s.date}" title="삭제">×</button></td>
     `;
     tbody.appendChild(tr);
   });
@@ -1931,11 +1974,14 @@ function renderHistory() {
     box.style.gridTemplateColumns = 'repeat(auto-fit, minmax(130px, 1fr))';
   }
 
-  // 4단계 — 행별 삭제/메모 버튼 바인딩. 삭제는 즉시 state.history에서 제거 후 render().
+  // 4단계 — 행별 삭제/메모 버튼 바인딩. 삭제는 확인을 받은 뒤 state.history에서 제거하고 render().
   // 메모는 state.js의 openMemoModal('snapshot', ...)로 편집 모달을 연다.
   tbody.querySelectorAll('[data-del-snap]').forEach((btn) => {
     btn.addEventListener('click', (e) => {
       const id = e.target.getAttribute('data-del-snap');
+      const date = e.target.getAttribute('data-snap-date');
+      if (!confirm(`${date} 스냅샷을 삭제할까요?\n(메모도 함께 지워집니다)`))
+        return;
       state.history = state.history.filter((h) => h.id !== id);
       render();
     });

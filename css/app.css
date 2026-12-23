@@ -1217,14 +1217,10 @@ select.asset-chip-select:focus {
   position: relative;
   padding: 0;
 }
-.memo-dot:hover:not([disabled]) {
+.memo-dot:hover {
   background: var(--border);
   color: var(--text);
   border-color: var(--border-strong);
-}
-.memo-dot[disabled] {
-  opacity: 0.35;
-  cursor: not-allowed;
 }
 .memo-dot.has-memo {
   color: #b45309;

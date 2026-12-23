@@ -320,9 +320,9 @@ function applyImportedJSON(text, fileName) {
     const isRow = (x) => x && typeof x === 'object';
     if (!Array.isArray(data?.holdings) || !data.holdings.every(isRow))
       throw new Error('잘못된 형식: holdings 배열 없음');
-    const hasDate = (x) => isRow(x) && typeof x.date === 'string';
+    const hasDate = (x) => isRow(x) && /^\d{4}-\d{2}-\d{2}$/.test(x.date);
     if (![data.history, data.cashflows].every((a) => (a ?? []).every(hasDate)))
-      throw new Error('잘못된 형식: 날짜 없는 이력');
+      throw new Error('잘못된 형식: 날짜가 없거나 깨진 이력');
     // assetTypeTargets 또는 (레거시) catTargets 중 하나는 있어야 함
     if (!data.assetTypeTargets && !data.catTargets)
       throw new Error('잘못된 형식: 목표 비중 없음');

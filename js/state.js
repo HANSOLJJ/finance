@@ -165,9 +165,10 @@ function migrateState(s) {
   if (!Array.isArray(s.cashflows)) s.cashflows = [];
   if (!Array.isArray(s.history)) s.history = [];
   if (!s.collapsed) s.collapsed = {};
-  // 행 편집·삭제가 id 로 대상을 찾으므로 id 없는 항목이 있으면 엉뚱한 행까지 함께 지워진다
+  // 행 편집·삭제가 id 로 대상을 찾으므로 id 없는 항목이 있으면 엉뚱한 행까지 함께 지워진다.
+  // id 는 화면의 HTML 속성에 그대로 들어가므로 영문·숫자가 아닌 것도 새로 매긴다.
   [...(s.holdings || []), ...s.history, ...s.cashflows].forEach((x) => {
-    if (!x.id) x.id = uid();
+    if (!/^[\w:-]+$/.test(x.id ?? '')) x.id = uid();
   });
   if (s.viewScope === undefined) s.viewScope = 'all';
   // 과거 스냅샷에 totalUSD 누락 보정
