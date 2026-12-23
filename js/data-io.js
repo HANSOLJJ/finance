@@ -486,7 +486,8 @@ function openCashflowModal() {
   });
 }
 
-// 현재 자산 총계를 오늘 날짜의 스냅샷으로 state.history에 저장한다(같은 날짜는 덮어씀).
+// 현재 자산 총계를 오늘 날짜의 스냅샷으로 state.history에 저장한다
+// (같은 날짜는 덮어쓰되 사용자가 적은 메모와 id 는 이어받는다).
 // auto=true 는 시세 갱신(refreshAllPrices) 완료 시의 자동 호출 — 토스트 문구만 다르고
 // 동작은 수동 버튼과 동일하다. 기록 후 saveState()로 자동 저장까지 예약된다.
 // 총액과 함께 통화노출(krw/usd)·유동성(liquid/locked)·자산타입별·카테고리별 내역과
@@ -495,13 +496,6 @@ function openCashflowModal() {
 // state.lastCPI/lastM2 캐시값으로 대체하고 스냅샷 자체는 계속 진행한다(네트워크 불통 대비).
 // YoY는 API 응답에서 함께 계산해 저장하므로 사용자의 이력이 짧아도 표시할 수 있다.
 async function snapshot(auto = false) {
-  const date = localDateStr();
-  const total = grandTotal();
-  const krw = exposureTotal('원화');
-  const usd = exposureTotal('달러(노출)');
-  const fxRate = num(state.usdKrwRate) || 1380;
-  const totalUSD = total / fxRate;
-
   // 미국 CPI + M2 자동 fetch (실패 시 마지막 캐시값 사용)
   // YoY (전년 동월 대비)도 같은 API 응답에서 함께 추출 → 사용자 이력 짧아도 작동
   let cpiIndex = null,
@@ -549,12 +543,20 @@ async function snapshot(auto = false) {
     }
   }
 
-  // 같은 날짜가 있으면 덮어쓰기
+  // 합계는 위의 통신이 끝난 뒤에 읽는다 — 기다리는 동안 수정한 값이 스냅샷에서 빠지지 않게.
+  const date = localDateStr();
+  const total = grandTotal();
+  const krw = exposureTotal('원화');
+  const usd = exposureTotal('달러(노출)');
+  const fxRate = num(state.usdKrwRate) || 1380;
+  const totalUSD = total / fxRate;
+  const prev = state.history.find((h) => h.date === date);
   state.history = state.history.filter((h) => h.date !== date);
   const liquidKRW = liquidityTotal('liquid');
   const lockedKRW = liquidityTotal('locked');
   state.history.push({
-    id: uid(),
+    id: prev?.id || uid(),
+    ...(prev?.memo ? { memo: prev.memo } : {}),
     date,
     total,
     totalUSD,
@@ -611,9 +613,12 @@ function resetAll() {
 
 // 화면 하단 토스트(#toast)에 메시지를 2.2초간 표시한다.
 // 파일 전반의 작업 완료·실패 알림이 공유하는 공통 출구로, fetch.js에서도 사용한다.
+// 연달아 부르면 앞 메시지의 숨김 예약을 취소해 마지막 메시지가 제 시간만큼 보이게 한다.
+let _toastTimer = null;
 function toast(msg) {
   const el = document.getElementById('toast');
   el.textContent = msg;
   el.classList.add('show');
-  setTimeout(() => el.classList.remove('show'), 2200);
+  clearTimeout(_toastTimer);
+  _toastTimer = setTimeout(() => el.classList.remove('show'), 2200);
 }
