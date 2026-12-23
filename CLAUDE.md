@@ -6,6 +6,7 @@
 
 - **클래식 스크립트 로드 순서 고정**: constants → state → calc → render → charts → data-io → fetch → sync → broker → main. ES 모듈 아님, 전역 스코프 공유. index.html 하단의 나열 순서를 바꾸지 말 것.
 - **서버 단일 소스**: localStorage에 데이터를 저장하지 않는다. 부트는 `GET /api/portfolio` 단일 경로, 저장은 `saveState()` → 2초 디바운스 자동 업로드(sync.js). 새 수정 핸들러는 `saveState()`만 부르면 저장까지 이어진다.
+- **저장 충돌 검사**: 저장은 읽어 온 리비전(`X-Portfolio-Rev`)이 서버와 같을 때만 성공하고, 다르면 409 → sync.js가 최신본을 받거나 배너로 알린다. 화면 상태(탭·접기 등)만 다른 경우는 충돌이 아니다 — 데이터가 아닌 state 필드를 추가하면 sync.js의 `VIEW_KEYS`에도 넣을 것.
 - **인증**: 서버는 `server/lib/access.js`의 JWT 서명 검증으로 이메일을 얻는다 (헤더 신뢰 금지). Access 앱을 재생성하면 `APP_AUD` 상수 갱신 필요. 로컬 개발 우회 `DEV_EMAIL`은 `.env`에만 — **운영 env 파일·pm2 설정에 절대 넣지 않는다**(로그인 없이 남의 데이터 접근 가능).
 - **서버는 127.0.0.1:8787 에만 바인드**: 외부 접속은 Cloudflare Tunnel 경로 하나뿐이어야 Access 로그인이 성립한다. `/api/proxy`는 원본대로 무인증이므로 0.0.0.0 으로 열면 LAN 오픈 프록시가 된다.
 - **부채 카테고리는 자산이 아니다**: 모든 자산 축 집계는 `assetHoldings()`(부채 제외) 기반. 새 집계 코드에서 `state.holdings`를 직접 돌리면 부채가 섞인다.
@@ -28,7 +29,7 @@
 ## 검증 루틴
 
 - **구현은 Windows PC, 운영은 Mac mini(SSH 터미널 전용, GUI 없음)** — 어느 쪽이든 화면 검증은 **MCP playwright**로 한다(`~/.claude.json`에 연결돼 있고 브라우저도 설치돼 있다 — repo에 npm 의존성을 추가하지 말 것). 요소 존재·텍스트 확인은 `browser_snapshot`(접근성 트리 텍스트)이 스크린샷보다 정확하고 싸다. 레이아웃을 봐야 할 때만 `browser_resize` 375x812·1280px 후 캡처. 해시만 바뀌는 `#tab` 이동은 페이지를 재로드하지 않으니 서버를 바꾼 뒤엔 `?x=1` 같은 쿼리를 붙여 다시 연다. 운영 도메인은 Cloudflare Access 구글 로그인 때문에 헤드리스로 열리지 않으니 로컬 서버로만 검증하고, 실물 확인은 폰 등 다른 기기에서 한다.
-- 수정한 js는 `node --check`부터. 서버 파일은 `server/**/*.js` 전부.
+- 수정한 js는 `node --check`부터. 서버 파일은 `server/**/*.js` 전부. 이어서 `npm test`(`test/*.test.js` — 화면 js는 `test/app-context.js`가 `node:vm`으로 로드 순서대로 읽어 함수 단위로 확인)와 `npm run lint`.
 - 로컬 확인: `.env`에 `DEV_EMAIL=test@x.com`을 두고 `.claude/launch.json`의 `finance-server`(`node --env-file-if-exists=.env server/index.js`, 127.0.0.1:8787). **API가 살아 있으므로 부트 성공·자동 저장이 로컬 `data/finance.db`로 실제 들어간다** — 실데이터 검증이 필요하면 `/api/portfolio?download=1`로 받은 JSON을 설정 탭 "JSON에서 복원"으로 넣는다. API는 PowerShell에서 `curl.exe`(별칭 `curl`은 Invoke-WebRequest), DB는 `sqlite3 data/finance.db`. **Windows 함정**: 같은 포트 중복 listen이 조용히 성공하므로 재기동 전 `netstat -ano | grep 8787`로 확인, 백그라운드 서버는 npm 경유 말고 node 직접 실행(중지 시 고아 방지), 강제 종료는 SIGINT 핸들러를 안 거치므로 graceful shutdown 검증은 Mac mini에서.
 - 모바일은 375x812 에뮬레이션 + 데스크톱 1280px 회귀 확인. 반응형 분기는 1200/1024/768px 세 지점(app.css).
 - 로컬 브라우저 캐시가 완고함: force reload가 안 먹으면 cache-bust 쿼리로 `<script>`/`<link>` 주입. 단 render.js는 top-level const 때문에 같은 페이지 재주입 불가 — 별도 테스트 html로. Playwright는 매 실행이 새 브라우저 컨텍스트라 이 문제가 아예 없다.
